@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:provider/provider.dart';
 import 'package:ziesocial/core/app_colors.dart';
+import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/view/comments_modal.dart';
 import 'package:ziesocial/view/edit_post_view.dart';
@@ -19,11 +20,13 @@ import 'package:ziesocial/widget/user_avatar.dart';
 class PostCard extends StatefulWidget {
   final PostModel post;
   final VoidCallback? onPostUpdated;
+  final ValueChanged<int>? onPostArchived;
 
   const PostCard({
     super.key,
     required this.post,
     this.onPostUpdated,
+    this.onPostArchived,
   });
 
   @override
@@ -51,16 +54,12 @@ class _PostCardState extends State<PostCard> {
           message,
           style: const TextStyle(color: StitchColors.onSurface),
         ),
-        action: SnackBarAction(
-          label: 'Login',
-          textColor: StitchColors.secondaryContainer,
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const LoginView()),
-            );
-          },
-        ),
+      ),
+    );
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: ShellRouteNames.login),
+        builder: (_) => const LoginView(),
       ),
     );
   }
@@ -255,17 +254,85 @@ class _PostCardState extends State<PostCard> {
     }
   }
 
+  Future<void> _archivePost(int currentUserId) async {
+    final postVM = context.read<PostViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+    final postId = widget.post.id;
+    final onArchived = widget.onPostArchived;
+    final onUpdated = widget.onPostUpdated;
+
+    final success = await postVM.archivePost(
+      userId: currentUserId,
+      postId: postId,
+    );
+
+    if (success) {
+      onArchived?.call(postId);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: StitchColors.surfaceContainerHigh,
+          content: const Text(
+            'Postingan diarsipkan.',
+            style: TextStyle(color: StitchColors.onSurface),
+          ),
+          action: SnackBarAction(
+            label: 'Urungkan',
+            textColor: StitchColors.secondaryContainer,
+            onPressed: () async {
+              final restored = await postVM.restorePost(
+                userId: currentUserId,
+                postId: postId,
+              );
+              if (restored) {
+                onUpdated?.call();
+                messenger.showSnackBar(
+                  const SnackBar(
+                    backgroundColor: StitchColors.surfaceContainerHigh,
+                    content: Text(
+                      'Pengarsipan dibatalkan.',
+                      style: TextStyle(color: StitchColors.onSurface),
+                    ),
+                  ),
+                );
+              }
+            },
+          ),
+        ),
+      );
+    } else {
+      final err = postVM.errorMessage ?? 'Gagal mengarsipkan postingan.';
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: StitchColors.errorContainer,
+          content: Text(
+            err,
+            style: const TextStyle(color: StitchColors.error),
+          ),
+        ),
+      );
+    }
+  }
+
   void _showPostOptions(bool isOwner, int currentUserId, String username) {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: false,
       backgroundColor: StitchColors.surfaceContainer,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
         return SafeArea(
+          top: false,
+          bottom: false,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+            padding: EdgeInsets.fromLTRB(
+              8,
+              12,
+              8,
+              ShellLayoutMetrics.modalBottomPadding(ctx),
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -331,6 +398,20 @@ class _PostCardState extends State<PostCard> {
                             .fetchPosts(currentUserId: currentUserId);
                         widget.onPostUpdated?.call();
                       }
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.archive_outlined,
+                      color: StitchColors.secondaryContainer,
+                    ),
+                    title: const Text(
+                      'Arsipkan',
+                      style: TextStyle(color: StitchColors.onSurface),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _archivePost(currentUserId);
                     },
                   ),
                   ListTile(

@@ -1,17 +1,24 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 class ApiClient {
+  static VoidCallback? onSessionExpired;
+
   Map<String, dynamic> _handleResponse(
-    http.Response response,
-  ) {
+    http.Response response, {
+    required String url,
+  }) {
     dynamic data;
     try {
       data = jsonDecode(response.body);
     } catch (_) {
+      debugPrint(
+        'Invalid server response (${response.statusCode}) from $url: ${response.body}',
+      );
       throw Exception(
-        'Respons server tidak valid (${response.statusCode}): ${response.body.isNotEmpty ? response.body.substring(0, response.body.length.clamp(0, 150)) : 'respons kosong'}',
+        'Server mengembalikan respons yang tidak valid. Silakan coba lagi.',
       );
     }
 
@@ -20,6 +27,10 @@ class ApiClient {
         return Map<String, dynamic>.from(data);
       }
       return {'data': data};
+    }
+
+    if (response.statusCode == 401 && !url.contains('/auth/login.php')) {
+      onSessionExpired?.call();
     }
 
     if (data is Map && data['message'] != null) {
@@ -46,7 +57,7 @@ class ApiClient {
         body: jsonEncode(body),
       );
 
-      return _handleResponse(response);
+      return _handleResponse(response, url: url);
     } catch (e) {
       rethrow;
     }
@@ -62,13 +73,12 @@ class ApiClient {
         headers: headers,
       );
 
-      return _handleResponse(response);
+      return _handleResponse(response, url: url);
     } catch (e) {
       rethrow;
     }
   }
 
-  // Method upload untuk mengirim gambar (mendukung Web via fileBytes dan Mobile/Desktop via filePath)
   Future<Map<String, dynamic>> upload(
     String url, {
     String? filePath,
@@ -109,6 +119,6 @@ class ApiClient {
       streamedResponse,
     );
 
-    return _handleResponse(response);
+    return _handleResponse(response, url: url);
   }
 }

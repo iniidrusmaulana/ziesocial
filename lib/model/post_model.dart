@@ -48,8 +48,12 @@ class PostModel {
   final int id;
   final String caption;
   final String image;
+  final String mediaType;
   final String createDate;
   final String updatedDate;
+  final bool isArchived;
+  final String? archivedAt;
+  final int slideCount;
   final AuthorModel? author;
   final int likeCount;
   final int commentCount;
@@ -61,8 +65,12 @@ class PostModel {
     required this.id,
     required this.caption,
     required this.image,
+    this.mediaType = 'image',
     required this.createDate,
     required this.updatedDate,
+    this.isArchived = false,
+    this.archivedAt,
+    this.slideCount = 1,
     this.author,
     required this.likeCount,
     required this.commentCount,
@@ -72,12 +80,19 @@ class PostModel {
   });
 
   factory PostModel.fromJson(Map<String, dynamic> json) {
+    final imageStr = json['image']?.toString() ?? '';
+    final parsedSlideCount =
+        int.tryParse(json['slide_count']?.toString() ?? '');
     return PostModel(
       id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
       caption: json['caption'] ?? '',
-      image: json['image'] ?? '',
+      image: imageStr,
+      mediaType: json['media_type']?.toString() ?? 'image',
       createDate: json['create_date'] ?? '',
       updatedDate: json['updated_date'] ?? '',
+      isArchived: json['is_archived'] == true || json['is_archived'] == 1,
+      archivedAt: json['archived_at']?.toString(),
+      slideCount: parsedSlideCount ?? (imageStr.isNotEmpty ? 1 : 0),
       author: json['author'] != null
           ? AuthorModel.fromJson(Map<String, dynamic>.from(json['author']))
           : null,
@@ -95,8 +110,12 @@ class PostModel {
     int? id,
     String? caption,
     String? image,
+    String? mediaType,
     String? createDate,
     String? updatedDate,
+    bool? isArchived,
+    String? archivedAt,
+    int? slideCount,
     AuthorModel? author,
     int? likeCount,
     int? commentCount,
@@ -108,8 +127,12 @@ class PostModel {
       id: id ?? this.id,
       caption: caption ?? this.caption,
       image: image ?? this.image,
+      mediaType: mediaType ?? this.mediaType,
       createDate: createDate ?? this.createDate,
       updatedDate: updatedDate ?? this.updatedDate,
+      isArchived: isArchived ?? this.isArchived,
+      archivedAt: archivedAt ?? this.archivedAt,
+      slideCount: slideCount ?? this.slideCount,
       author: author ?? this.author,
       likeCount: likeCount ?? this.likeCount,
       commentCount: commentCount ?? this.commentCount,

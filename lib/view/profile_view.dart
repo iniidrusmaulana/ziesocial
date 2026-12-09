@@ -6,18 +6,27 @@ import 'package:ziesocial/card/post_card.dart';
 import 'package:ziesocial/core/app_colors.dart';
 import 'package:ziesocial/core/constants.dart';
 import 'package:ziesocial/core/network.dart';
+import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/model/profile_model.dart';
+import 'package:ziesocial/model/user_model.dart';
+import 'package:ziesocial/view/archive_view.dart';
 import 'package:ziesocial/view/edit_profile_view.dart';
 import 'package:ziesocial/view/login_view.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
+import 'package:ziesocial/viewmodel/story_viewmodel.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
 class ProfileView extends StatefulWidget {
   final int userId;
+  final int refreshSignal;
 
-  const ProfileView({super.key, required this.userId});
+  const ProfileView({
+    super.key,
+    required this.userId,
+    this.refreshSignal = 0,
+  });
 
   @override
   State<ProfileView> createState() => _ProfileViewState();
@@ -33,6 +42,20 @@ class _ProfileViewState extends State<ProfileView> {
   void initState() {
     super.initState();
     _fetchProfileData();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userId != widget.userId) {
+      setState(() {
+        _localProfile = null;
+        _errorMessage = null;
+      });
+      _fetchProfileData();
+    } else if (oldWidget.refreshSignal != widget.refreshSignal) {
+      _fetchProfileData();
+    }
   }
 
   Future<void> _fetchProfileData() async {
@@ -100,9 +123,11 @@ class _ProfileViewState extends State<ProfileView> {
   }
 
   Future<void> _goToLogin() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginView()),
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: ShellRouteNames.login),
+        builder: (_) => const LoginView(),
+      ),
     );
     if (mounted) _fetchProfileData();
   }
@@ -199,6 +224,40 @@ class _ProfileViewState extends State<ProfileView> {
     }
   }
 
+  Future<void> _openArchive() async {
+    final loggedIn = context.read<LoginViewModel>().user;
+    if (loggedIn == null) {
+      await _goToLogin();
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ArchiveView()),
+    );
+    if (mounted) {
+      final uid = int.tryParse(loggedIn.id);
+      await _fetchProfileData();
+      if (mounted) {
+        context.read<PostViewModel>().fetchPosts(currentUserId: uid);
+        context.read<StoryViewModel>().fetchActiveStories(currentUserId: uid);
+      }
+    }
+  }
+
+  void _handlePostArchivedLocally(int postId) {
+    if (!mounted || _localProfile == null) return;
+    final remaining =
+        _localProfile!.posts.where((p) => p.id != postId).toList();
+    final removedCount = _localProfile!.posts.length - remaining.length;
+    setState(() {
+      _localProfile = _localProfile!.copyWith(
+        posts: remaining,
+        postsCount: (_localProfile!.postsCount - removedCount).clamp(0, 999999),
+      );
+    });
+  }
+
   void _shareProfile(String username, String name) {
     final shareText = 'Lihat profil @$username ($name) di ZieSocial!';
     Clipboard.setData(ClipboardData(text: shareText));
@@ -217,6 +276,7 @@ class _ProfileViewState extends State<ProfileView> {
   void _showPostDetailModal(PostModel post) {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: false,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
@@ -224,7 +284,7 @@ class _ProfileViewState extends State<ProfileView> {
           initialChildSize: 0.85,
           minChildSize: 0.5,
           maxChildSize: 0.95,
-          builder: (_, controller) {
+          builder: (sheetCtx, controller) {
             return Container(
               decoration: const BoxDecoration(
                 color: StitchColors.surfaceContainer,
@@ -244,15 +304,25 @@ class _ProfileViewState extends State<ProfileView> {
                   Expanded(
                     child: ListView(
                       controller: controller,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        8,
+                        16,
+                        ShellLayoutMetrics.modalBottomPadding(sheetCtx),
                       ),
                       children: [
                         PostCard(
                           post: post,
+                          onPostArchived: (postId) {
+                            if (ctx.mounted && Navigator.canPop(ctx)) {
+                              Navigator.pop(ctx);
+                            }
+                            _handlePostArchivedLocally(postId);
+                          },
                           onPostUpdated: () {
-                            Navigator.pop(ctx);
+                            if (ctx.mounted && Navigator.canPop(ctx)) {
+                              Navigator.pop(ctx);
+                            }
                             _fetchProfileData();
                           },
                         ),
@@ -276,6 +346,11 @@ class _ProfileViewState extends State<ProfileView> {
     final isMe = currentUserId > 0 && currentUserId == widget.userId;
 
     final profile = _localProfile;
+    final headerUser = (profile != null)
+        ? ((isMe && currentUser != null && currentUser.id == profile.user.id)
+            ? currentUser
+            : profile.user)
+        : null;
 
     return Scaffold(
       backgroundColor: StitchColors.background,
@@ -284,17 +359,23 @@ class _ProfileViewState extends State<ProfileView> {
         foregroundColor: StitchColors.onSurface,
         elevation: 0,
         title: Text(
-          profile != null ? '@${profile.user.username}' : 'Profil Pengguna',
+          headerUser != null ? '@${headerUser.username}' : 'Profil Pengguna',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
         ),
         actions: [
-          if (profile != null)
+          if (isMe)
+            IconButton(
+              tooltip: 'Arsip',
+              icon: const Icon(Icons.archive_outlined, size: 20),
+              onPressed: _openArchive,
+            ),
+          if (headerUser != null)
             IconButton(
               tooltip: 'Bagikan Profil',
               icon: const Icon(Icons.share_outlined, size: 20),
               onPressed: () => _shareProfile(
-                profile.user.username,
-                profile.user.name,
+                headerUser.username,
+                headerUser.name,
               ),
             ),
           if (isMe)
@@ -306,11 +387,14 @@ class _ProfileViewState extends State<ProfileView> {
           const Gap(4),
         ],
       ),
-      body: _buildBody(profile, isMe),
+      body: SafeArea(
+        bottom: false,
+        child: _buildBody(profile, headerUser, isMe),
+      ),
     );
   }
 
-  Widget _buildBody(ProfileModel? profile, bool isMe) {
+  Widget _buildBody(ProfileModel? profile, UserModel? displayedUser, bool isMe) {
     // 1. Loading state awal jika belum ada data
     if (_isLoading && profile == null) {
       return const Center(
@@ -324,7 +408,12 @@ class _ProfileViewState extends State<ProfileView> {
     if (_errorMessage != null && profile == null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.fromLTRB(
+            24,
+            24,
+            24,
+            ShellLayoutMetrics.contentBottomPadding(context),
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -394,7 +483,7 @@ class _ProfileViewState extends State<ProfileView> {
       );
     }
 
-    final user = profile.user;
+    final user = displayedUser ?? profile.user;
     final avatarUrl = user.fullAvatarUrl;
 
     return RefreshIndicator(
@@ -405,6 +494,7 @@ class _ProfileViewState extends State<ProfileView> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: CustomScrollView(
+            key: PageStorageKey<String>('profile_scroll_${widget.userId}'),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               // ===== HEADER IDENTITAS PENGGUNA =====
@@ -428,6 +518,7 @@ class _ProfileViewState extends State<ProfileView> {
                       ],
                     ),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         // Avatar Berbentuk Lingkaran Besar dengan Story Ring Neon
                         GestureDetector(
@@ -568,14 +659,14 @@ class _ProfileViewState extends State<ProfileView> {
                               _buildStatDivider(),
                               Expanded(
                                 child: _buildStatColumn(
-                                  'Pengikut',
+                                  'Followers',
                                   profile.followersCount,
                                 ),
                               ),
                               _buildStatDivider(),
                               Expanded(
                                 child: _buildStatColumn(
-                                  'Mengikuti',
+                                  'Following',
                                   profile.followingCount,
                                 ),
                               ),
@@ -587,57 +678,99 @@ class _ProfileViewState extends State<ProfileView> {
 
                         // Tombol Aksi: Edit Profile & Bagikan / Follow
                         if (isMe)
-                          Row(
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Expanded(
-                                flex: 6,
-                                child: ElevatedButton.icon(
-                                  onPressed: _openEditProfile,
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor:
-                                        StitchColors.secondaryContainer,
-                                    foregroundColor:
-                                        StitchColors.onSecondaryContainer,
-                                    elevation: 0,
-                                    minimumSize: const Size.fromHeight(46),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    flex: 6,
+                                    child: ElevatedButton.icon(
+                                      onPressed: _openEditProfile,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor:
+                                            StitchColors.secondaryContainer,
+                                        foregroundColor:
+                                            StitchColors.onSecondaryContainer,
+                                        elevation: 0,
+                                        minimumSize: const Size.fromHeight(46),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.edit_outlined,
+                                          size: 18),
+                                      label: const Text(
+                                        'Edit Profil',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  icon: const Icon(Icons.edit_outlined, size: 18),
-                                  label: const Text(
-                                    'Edit Profile',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
+                                  const Gap(10),
+                                  Expanded(
+                                    flex: 5,
+                                    child: OutlinedButton.icon(
+                                      onPressed: () => _shareProfile(
+                                        user.username,
+                                        user.name,
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: StitchColors.onSurface,
+                                        side: const BorderSide(
+                                          color: StitchColors.outlineVariant,
+                                        ),
+                                        minimumSize: const Size.fromHeight(46),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.share_outlined,
+                                          size: 17),
+                                      label: const Text(
+                                        'Bagikan',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ),
                               const Gap(10),
-                              Expanded(
-                                flex: 5,
+                              SizedBox(
+                                width: double.infinity,
                                 child: OutlinedButton.icon(
-                                  onPressed: () => _shareProfile(
-                                    user.username,
-                                    user.name,
-                                  ),
+                                  onPressed: _openArchive,
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: StitchColors.onSurface,
-                                    side: const BorderSide(
-                                      color: StitchColors.outlineVariant,
+                                    backgroundColor: StitchColors
+                                        .surfaceContainerLow
+                                        .withValues(alpha: 0.7),
+                                    side: BorderSide(
+                                      color: StitchColors.outlineVariant
+                                          .withValues(alpha: 0.5),
                                     ),
-                                    minimumSize: const Size.fromHeight(46),
+                                    minimumSize: const Size.fromHeight(44),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(14),
                                     ),
                                   ),
-                                  icon: const Icon(Icons.share_outlined, size: 17),
+                                  icon: const Icon(
+                                    Icons.archive_outlined,
+                                    size: 18,
+                                    color: StitchColors.secondaryContainer,
+                                  ),
                                   label: const Text(
-                                    'Bagikan',
+                                    'Arsip Story & Postingan',
                                     style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
                                     ),
                                   ),
                                 ),
@@ -666,12 +799,12 @@ class _ProfileViewState extends State<ProfileView> {
                                   ),
                                   icon: Icon(
                                     profile.isFollowing
-                                        ? Icons.check
+                                        ? Icons.person_remove_outlined
                                         : Icons.person_add_alt_1,
                                     size: 18,
                                   ),
                                   label: Text(
-                                    profile.isFollowing ? 'Mengikuti' : 'Ikuti',
+                                    profile.isFollowing ? 'Unfollow' : 'Follow',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                       fontSize: 14,
@@ -785,9 +918,11 @@ class _ProfileViewState extends State<ProfileView> {
               if (profile.posts.isEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 36,
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      36,
+                      20,
+                      ShellLayoutMetrics.contentBottomPadding(context),
                     ),
                     child: Container(
                       padding: const EdgeInsets.all(32),
@@ -834,7 +969,12 @@ class _ProfileViewState extends State<ProfileView> {
                 )
               else if (_isGridView)
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    0,
+                    18,
+                    ShellLayoutMetrics.contentBottomPadding(context),
+                  ),
                   sliver: SliverGrid(
                     gridDelegate:
                         const SliverGridDelegateWithFixedCrossAxisCount(
@@ -947,13 +1087,19 @@ class _ProfileViewState extends State<ProfileView> {
                 )
               else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    0,
+                    18,
+                    ShellLayoutMetrics.contentBottomPadding(context),
+                  ),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final post = profile.posts[index];
                         return PostCard(
                           post: post,
+                          onPostArchived: _handlePostArchivedLocally,
                           onPostUpdated: _fetchProfileData,
                         );
                       },

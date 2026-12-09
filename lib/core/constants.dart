@@ -12,6 +12,9 @@ class ApiConstants {
   static String get readPosts => '$baseUrl/posts/read.php';
   static String get updatePost => '$baseUrl/posts/update.php';
   static String get deletePost => '$baseUrl/posts/delete.php';
+  static String get archivePost => '$baseUrl/posts/archive.php';
+  static String get restorePost => '$baseUrl/posts/restore.php';
+  static String get archivedPosts => '$baseUrl/posts/archived.php';
 
   // Likes
   static String get toggleLike => '$baseUrl/likes/toggle.php';
@@ -31,6 +34,15 @@ class ApiConstants {
 
   // Notifications
   static String get readNotifications => '$baseUrl/notifications/read.php';
+
+  // Stories
+  static String get createStory => '$baseUrl/stories/create.php';
+  static String get readStories => '$baseUrl/stories/read.php';
+  static String get viewStory => '$baseUrl/stories/view.php';
+  static String get archiveStory => '$baseUrl/stories/archive.php';
+  static String get archivedStories => '$baseUrl/stories/archived.php';
+  static String get restoreStory => '$baseUrl/stories/restore.php';
+  static String get deleteStory => '$baseUrl/stories/delete.php';
 
   // Helper untuk mendapatkan full URL gambar (gambar post / avatar)
   static String getImageUrl(String? path) {

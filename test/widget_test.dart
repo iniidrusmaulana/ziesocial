@@ -8,6 +8,7 @@ import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/profile_viewmodel.dart';
 import 'package:ziesocial/viewmodel/register_viewmodel.dart';
+import 'package:ziesocial/viewmodel/story_viewmodel.dart';
 
 void main() {
   testWidgets('App smoke test - loads HomeView', (WidgetTester tester) async {
@@ -33,6 +34,9 @@ void main() {
           ),
           ChangeNotifierProvider(
             create: (_) => ProfileViewModel(apiClient),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => StoryViewModel(apiClient),
           ),
         ],
         child: const MyApp(),

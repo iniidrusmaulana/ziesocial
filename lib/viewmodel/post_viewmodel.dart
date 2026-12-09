@@ -264,6 +264,66 @@ class PostViewModel extends ChangeNotifier {
     }
   }
 
+  Future<bool> archivePost({
+    required int userId,
+    required int postId,
+  }) async {
+    _errorMessage = null;
+    try {
+      await _apiClient.post(
+        ApiConstants.archivePost,
+        body: {
+          'post_id': postId,
+          'user_id': userId,
+        },
+      );
+
+      _posts.removeWhere((p) => p.id == postId);
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> restorePost({
+    required int userId,
+    required int postId,
+  }) async {
+    _errorMessage = null;
+    try {
+      await _apiClient.post(
+        ApiConstants.restorePost,
+        body: {
+          'post_id': postId,
+          'user_id': userId,
+        },
+      );
+
+      await fetchPosts(currentUserId: userId);
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<List<PostModel>> fetchArchivedPosts({required int userId}) async {
+    final response = await _apiClient.get(
+      '${ApiConstants.archivedPosts}?user_id=$userId',
+    );
+    if (response['data'] is List) {
+      final list = response['data'] as List;
+      return list
+          .map((item) => PostModel.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+    }
+    return [];
+  }
+
   void updateCommentCount(
     int postId,
     int newCount, {

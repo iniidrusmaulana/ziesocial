@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import 'package:provider/provider.dart';
 import 'package:ziesocial/core/app_colors.dart';
+import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/model/comment_model.dart';
 import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/view/login_view.dart';
@@ -19,6 +20,7 @@ class CommentsModal extends StatefulWidget {
   static void show(BuildContext context, PostModel post) {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: false,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => CommentsModal(post: post),
@@ -52,24 +54,23 @@ class _CommentsModalState extends State<CommentsModal> {
 
     final currentUser = context.read<LoginViewModel>().user;
     if (currentUser == null) {
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+      final navigator = Navigator.of(context);
+      final rootNavigator = Navigator.of(context, rootNavigator: true);
+      final messenger = ScaffoldMessenger.of(context);
+      navigator.pop();
+      messenger.showSnackBar(
+        const SnackBar(
           backgroundColor: StitchColors.surfaceContainerHigh,
-          content: const Text(
+          content: Text(
             'Silakan login untuk menambahkan komentar.',
             style: TextStyle(color: StitchColors.onSurface),
           ),
-          action: SnackBarAction(
-            label: 'Login',
-            textColor: StitchColors.secondaryContainer,
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginView()),
-              );
-            },
-          ),
+        ),
+      );
+      rootNavigator.push(
+        MaterialPageRoute(
+          settings: const RouteSettings(name: ShellRouteNames.login),
+          builder: (_) => const LoginView(),
         ),
       );
       return;
@@ -158,7 +159,7 @@ class _CommentsModalState extends State<CommentsModal> {
     final postAuthorId = widget.post.author?.id ?? 0;
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.78,
+      height: MediaQuery.of(context).size.height * 0.82,
       decoration: const BoxDecoration(
         color: StitchColors.surfaceContainer,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -212,12 +213,14 @@ class _CommentsModalState extends State<CommentsModal> {
 
           // Input Bar Komentar
           SafeArea(
+            top: false,
+            bottom: false,
             child: Padding(
               padding: EdgeInsets.only(
                 left: 14,
                 right: 14,
                 top: 10,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 10,
+                bottom: ShellLayoutMetrics.modalBottomPadding(context),
               ),
               child: Row(
                 children: [

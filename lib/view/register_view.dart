@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import 'package:provider/provider.dart';
 import 'package:ziesocial/core/app_colors.dart';
+import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/view/login_view.dart';
 import 'package:ziesocial/viewmodel/register_viewmodel.dart';
 import 'package:ziesocial/widget/app_button.dart';
@@ -115,6 +116,7 @@ class _RegisterViewState extends State<RegisterView> {
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
+          settings: const RouteSettings(name: ShellRouteNames.login),
           builder: (context) => const LoginView(),
         ),
       );
@@ -260,6 +262,9 @@ class _RegisterViewState extends State<RegisterView> {
                               Navigator.pushReplacement(
                                 context,
                                 MaterialPageRoute(
+                                  settings: const RouteSettings(
+                                    name: ShellRouteNames.login,
+                                  ),
                                   builder: (context) => const LoginView(),
                                 ),
                               );

@@ -5,6 +5,7 @@ import 'package:gap/gap.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:ziesocial/core/app_colors.dart';
+import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
@@ -124,7 +125,12 @@ class _EditPostViewState extends State<EditPostView> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 580),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              24,
+              20,
+              ShellLayoutMetrics.contentBottomPadding(context),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

@@ -5,6 +5,7 @@ import 'package:gap/gap.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:ziesocial/core/app_colors.dart';
+import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/model/user_model.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
@@ -78,6 +79,20 @@ class _EditProfileViewState extends State<EditProfileView> {
       return;
     }
 
+    final fileName = image.name.isNotEmpty ? image.name : image.path;
+    final extension = fileName.contains('.')
+        ? fileName.split('.').last.toLowerCase()
+        : '';
+    if (extension.isNotEmpty &&
+        extension != 'jpg' &&
+        extension != 'jpeg' &&
+        extension != 'png' &&
+        extension != 'webp') {
+      if (!mounted) return;
+      _showMessage('Format foto harus JPG, PNG, atau WEBP.', isError: true);
+      return;
+    }
+
     final bytes = await image.readAsBytes();
     if (!mounted) return;
     setState(() {
@@ -108,6 +123,11 @@ class _EditProfileViewState extends State<EditProfileView> {
         'Username 3-30 karakter, hanya huruf, angka, titik, dan underscore.',
         isError: true,
       );
+      return;
+    }
+
+    if (bio.length > 150) {
+      _showMessage('Bio maksimal 150 karakter.', isError: true);
       return;
     }
 
@@ -189,11 +209,19 @@ class _EditProfileViewState extends State<EditProfileView> {
           const Gap(8),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
+      body: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.fromLTRB(
+                20,
+                24,
+                20,
+                ShellLayoutMetrics.contentBottomPadding(context),
+              ),
             children: [
               // ===== Kartu Foto Profil =====
               Container(
@@ -377,6 +405,7 @@ class _EditProfileViewState extends State<EditProfileView> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
