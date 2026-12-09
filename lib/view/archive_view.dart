@@ -7,8 +7,10 @@ import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/model/story_model.dart';
 import 'package:ziesocial/view/story_viewer_view.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
+import 'package:ziesocial/viewmodel/memory_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
+import 'package:ziesocial/widget/memory_card.dart';
 
 class ArchiveView extends StatefulWidget {
   final int initialTabIndex;
@@ -21,6 +23,21 @@ class ArchiveView extends StatefulWidget {
 
 class _ArchiveViewState extends State<ArchiveView>
     with SingleTickerProviderStateMixin {
+  static const List<String> _monthShortId = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+
   late final TabController _tabController;
 
   List<StoryModel> _archivedStories = [];
@@ -31,7 +48,6 @@ class _ArchiveViewState extends State<ArchiveView>
   bool _isLoadingPosts = false;
   String? _postsError;
 
-  final Set<int> _busyStoryIds = {};
   final Set<int> _busyPostIds = {};
 
   @override
@@ -70,9 +86,12 @@ class _ArchiveViewState extends State<ArchiveView>
   }
 
   Future<void> _loadAllArchives() async {
+    final userId = _currentUserId;
     await Future.wait([
       _loadArchivedStories(),
       _loadArchivedPosts(),
+      if (userId != null)
+        context.read<MemoryViewModel>().fetchTodayMemories(userId: userId),
     ]);
   }
 
@@ -155,6 +174,56 @@ class _ArchiveViewState extends State<ArchiveView>
     );
   }
 
+  String _dateKey(String rawDate) {
+    final parsed = DateTime.tryParse(rawDate);
+    if (parsed == null) return rawDate.split(' ').first;
+    final m = parsed.month.toString().padLeft(2, '0');
+    final d = parsed.day.toString().padLeft(2, '0');
+    return '${parsed.year}-$m-$d';
+  }
+
+  ({String day, String month}) _dateBadgeParts(String rawDate) {
+    final parsed = DateTime.tryParse(rawDate);
+    if (parsed == null) {
+      return (day: '?', month: '');
+    }
+    return (
+      day: '${parsed.day}',
+      month: _monthShortId[(parsed.month - 1).clamp(0, 11)],
+    );
+  }
+
+  Future<void> _openStoryArchiveViewer(int index) async {
+    final user = context.read<LoginViewModel>().user;
+    if (user == null || _archivedStories.isEmpty) return;
+
+    final group = StoryGroupModel(
+      user: AuthorModel(
+        id: int.tryParse(user.id) ?? 0,
+        username: user.username,
+        name: user.name,
+        avatar: user.avatar,
+      ),
+      stories: _archivedStories,
+    );
+
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: ShellRouteNames.storyViewer),
+        builder: (_) => StoryViewerView(
+          groups: [group],
+          initialGroupIndex: 0,
+          initialStoryIndex: index,
+          isArchivePreview: true,
+        ),
+      ),
+    );
+
+    if (mounted) {
+      await _loadArchivedStories();
+    }
+  }
+
   Future<void> _restorePost(PostModel post) async {
     final userId = _currentUserId;
     if (userId == null || _busyPostIds.contains(post.id)) return;
@@ -231,119 +300,188 @@ class _ArchiveViewState extends State<ArchiveView>
     }
   }
 
-  Future<void> _restoreStory(StoryModel story) async {
-    final userId = _currentUserId;
-    if (userId == null || _busyStoryIds.contains(story.id)) return;
-
-    setState(() => _busyStoryIds.add(story.id));
-    final storyVM = context.read<StoryViewModel>();
-    final success = await storyVM.restoreStory(
-      storyId: story.id,
-      userId: userId,
-    );
-    if (!mounted) return;
-    setState(() => _busyStoryIds.remove(story.id));
-
-    if (success) {
-      _showSnackBar('Story dikembalikan ke story aktif.');
-      await _loadArchivedStories();
-    } else {
-      _showSnackBar(
-        storyVM.errorMessage ??
-            'Story sudah lewat 24 jam dan tidak bisa dikembalikan.',
-        isError: true,
-      );
-      await _loadArchivedStories();
-    }
-  }
-
-  Future<void> _deleteStory(StoryModel story) async {
-    final userId = _currentUserId;
-    if (userId == null || _busyStoryIds.contains(story.id)) return;
-
-    final confirmed = await showDialog<bool>(
+  void _openArchivedPostDetail(PostModel post) {
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: StitchColors.surfaceContainerHigh,
-        title: const Text(
-          'Hapus Story',
-          style: TextStyle(color: StitchColors.onSurface),
-        ),
-        content: const Text(
-          'Story akan dihapus dari Arsip Anda. Lanjutkan?',
-          style: TextStyle(color: StitchColors.onSurfaceVariant),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(
-              'Batal',
-              style: TextStyle(color: StitchColors.onSurfaceVariant),
+      useRootNavigator: false,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: StitchColors.surfaceContainer,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                12,
+                18,
+                ShellLayoutMetrics.modalBottomPadding(ctx),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: StitchColors.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  if (post.fullImageUrl.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 320),
+                        child: Image.network(
+                          post.fullImageUrl,
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          webHtmlElementStrategy:
+                              WebHtmlElementStrategy.fallback,
+                          errorBuilder: (_, _, _) => Container(
+                            height: 180,
+                            color: StitchColors.surfaceContainerLowest,
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.broken_image_outlined,
+                              color: StitchColors.outline,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  const Gap(14),
+                  Text(
+                    post.caption.isNotEmpty ? post.caption : '(Tanpa caption)',
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: StitchColors.onSurface,
+                    ),
+                  ),
+                  const Gap(6),
+                  Text(
+                    'Diposting: ${post.createDate}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: StitchColors.onSurfaceVariant,
+                    ),
+                  ),
+                  if (post.archivedAt != null && post.archivedAt!.isNotEmpty)
+                    Text(
+                      'Diarsipkan: ${post.archivedAt}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: StitchColors.secondary,
+                      ),
+                    ),
+                  const Gap(8),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.favorite_outline,
+                        size: 15,
+                        color: StitchColors.pinkAccent,
+                      ),
+                      const Gap(4),
+                      Text(
+                        '${post.likeCount} suka',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: StitchColors.onSurfaceVariant,
+                        ),
+                      ),
+                      const Gap(14),
+                      const Icon(
+                        Icons.mode_comment_outlined,
+                        size: 15,
+                        color: StitchColors.primary,
+                      ),
+                      const Gap(4),
+                      Text(
+                        '${post.commentCount} komentar',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: StitchColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Gap(16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _restorePost(post);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: StitchColors.secondaryContainer,
+                            foregroundColor: StitchColors.onSecondaryContainer,
+                            minimumSize: const Size.fromHeight(44),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.unarchive_outlined, size: 17),
+                          label: const Text(
+                            'Kembalikan ke profil',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Gap(10),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _deletePostPermanently(post);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: StitchColors.error,
+                          side: BorderSide(
+                            color: StitchColors.error.withValues(alpha: 0.5),
+                          ),
+                          minimumSize: const Size(0, 44),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon:
+                            const Icon(Icons.delete_forever_outlined, size: 17),
+                        label: const Text(
+                          'Hapus permanen',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: StitchColors.errorContainer,
-              foregroundColor: StitchColors.error,
-            ),
-            child: const Text('Hapus'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-
-    setState(() => _busyStoryIds.add(story.id));
-    final storyVM = context.read<StoryViewModel>();
-    final success = await storyVM.deleteStory(
-      storyId: story.id,
-      userId: userId,
-    );
-    if (!mounted) return;
-    setState(() => _busyStoryIds.remove(story.id));
-
-    if (success) {
-      _showSnackBar('Story berhasil dihapus.');
-      await _loadArchivedStories();
-    } else {
-      _showSnackBar(
-        storyVM.errorMessage ?? 'Gagal menghapus story.',
-        isError: true,
-      );
-    }
-  }
-
-  void _openStoryPreview(int index) {
-    final user = context.read<LoginViewModel>().user;
-    if (user == null || _archivedStories.isEmpty) return;
-
-    final group = StoryGroupModel(
-      user: AuthorModel(
-        id: int.tryParse(user.id) ?? 0,
-        username: user.username,
-        name: user.name,
-        avatar: user.avatar,
-      ),
-      stories: _archivedStories,
-    );
-
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
-        settings: const RouteSettings(name: ShellRouteNames.storyViewer),
-        builder: (_) => StoryViewerView(
-          groups: [group],
-          initialGroupIndex: 0,
-          initialStoryIndex: index,
-          isArchivePreview: true,
-        ),
-      ),
+        );
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final memoryVM = context.watch<MemoryViewModel>();
+
     return Scaffold(
       backgroundColor: StitchColors.background,
       appBar: AppBar(
@@ -383,15 +521,53 @@ class _ArchiveViewState extends State<ArchiveView>
         child: TabBarView(
           controller: _tabController,
           children: [
-            _buildStoriesTab(),
-            _buildPostsTab(),
+            _buildStoriesTab(memoryVM),
+            _buildPostsTab(memoryVM),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildStoriesTab() {
+  Widget _buildDateBadge(String rawDate) {
+    final parts = _dateBadgeParts(rawDate);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.18),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            parts.day,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              height: 1.0,
+            ),
+          ),
+          if (parts.month.isNotEmpty)
+            Text(
+              parts.month,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.85),
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+                height: 1.1,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStoriesTab(MemoryViewModel memoryVM) {
     if (_isLoadingStories && _archivedStories.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(
@@ -407,310 +583,253 @@ class _ArchiveViewState extends State<ArchiveView>
       );
     }
 
-    if (_archivedStories.isEmpty) {
-      return RefreshIndicator(
-        color: StitchColors.secondaryContainer,
-        backgroundColor: StitchColors.surfaceContainerHigh,
-        onRefresh: _loadArchivedStories,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            SizedBox(
-              height: MediaQuery.of(context).size.height * 0.65,
-              child: _buildEmptyArchiveState(
-                icon: Icons.history_toggle_off_rounded,
-                title: 'Belum ada arsip',
-                subtitle:
-                    'Story yang Anda arsipkan atau sudah melewati 24 jam akan tampil di sini.',
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return RefreshIndicator(
       color: StitchColors.secondaryContainer,
       backgroundColor: StitchColors.surfaceContainerHigh,
-      onRefresh: _loadArchivedStories,
+      onRefresh: _loadAllArchives,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView.separated(
+          child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(
-              18,
-              16,
-              18,
-              ShellLayoutMetrics.contentBottomPadding(context),
-            ),
-            itemCount: _archivedStories.length,
-            separatorBuilder: (_, _) => const Gap(12),
-            itemBuilder: (context, index) {
-              final story = _archivedStories[index];
-              final isBusy = _busyStoryIds.contains(story.id);
-              final isExpired = story.isExpired;
-
-              return Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: StitchColors.surfaceContainer.withValues(alpha: 0.85),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: StitchColors.outlineVariant.withValues(alpha: 0.3),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    GestureDetector(
-                      onTap: () => _openStoryPreview(index),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Container(
-                          width: 78,
-                          height: 120,
-                          color: StitchColors.surfaceContainerLowest,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (!story.isVideo &&
-                                  story.fullMediaUrl.isNotEmpty)
-                                Image.network(
-                                  story.fullMediaUrl,
-                                  fit: BoxFit.cover,
-                                  webHtmlElementStrategy:
-                                      WebHtmlElementStrategy.fallback,
-                                  errorBuilder: (_, _, _) => const Icon(
-                                    Icons.broken_image_outlined,
-                                    color: StitchColors.outline,
-                                  ),
-                                )
-                              else
-                                const Center(
-                                  child: Icon(
-                                    Icons.play_circle_outline_rounded,
-                                    size: 34,
-                                    color: StitchColors.secondaryContainer,
-                                  ),
-                                ),
-                              if (story.isVideo)
-                                Positioned(
-                                  top: 6,
-                                  right: 6,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.65),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(
-                                      Icons.videocam,
-                                      size: 12,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceContainer
+                          .withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color:
+                            StitchColors.outlineVariant.withValues(alpha: 0.25),
                       ),
                     ),
-                    const Gap(14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: isExpired
-                                      ? StitchColors.surfaceContainerHigh
-                                      : StitchColors.secondaryContainer
-                                          .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  story.remainingTimeLabel,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: isExpired
-                                        ? StitchColors.onSurfaceVariant
-                                        : StitchColors.secondaryContainer,
-                                  ),
-                                ),
-                              ),
-                              const Gap(6),
-                              if (story.isArchived && !isExpired)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: StitchColors.primary
-                                        .withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: const Text(
-                                    'Diarsipkan',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: StitchColors.primary,
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.history_rounded,
+                          size: 18,
+                          color: StitchColors.secondaryContainer,
+                        ),
+                        Gap(10),
+                        Expanded(
+                          child: Text(
+                            'Story otomatis tersimpan di arsip setelah 24 jam meskipun tidak diarsipkan manual.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: StitchColors.onSurfaceVariant,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (_archivedStories.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: _buildEmptyArchiveState(
+                      icon: Icons.history_toggle_off_rounded,
+                      title: 'Belum ada arsip',
+                      subtitle:
+                          'Story yang Anda arsipkan atau sudah melewati 24 jam akan tampil di sini.',
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+                  sliver: SliverGrid(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      childAspectRatio: 9 / 16,
+                    ),
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final story = _archivedStories[index];
+                        final currentKey = _dateKey(story.createdAt);
+                        final isFirstOfDate = index == 0 ||
+                            _dateKey(_archivedStories[index - 1].createdAt) !=
+                                currentKey;
+
+                        return GestureDetector(
+                          onTap: () => _openStoryArchiveViewer(index),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              color: StitchColors.surfaceContainerLowest,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (!story.isVideo &&
+                                      story.fullMediaUrl.isNotEmpty)
+                                    Image.network(
+                                      story.fullMediaUrl,
+                                      fit: BoxFit.cover,
+                                      webHtmlElementStrategy:
+                                          WebHtmlElementStrategy.fallback,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.broken_image_outlined,
+                                        color: StitchColors.outline,
+                                      ),
+                                    )
+                                  else
+                                    Container(
+                                      color: StitchColors.surfaceContainer,
+                                      alignment: Alignment.center,
+                                      child: const Icon(
+                                        Icons.play_circle_fill_rounded,
+                                        size: 36,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  IgnorePointer(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.black
+                                                .withValues(alpha: 0.35),
+                                            Colors.transparent,
+                                            Colors.black
+                                                .withValues(alpha: 0.45),
+                                          ],
+                                          stops: const [0.0, 0.45, 1.0],
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
+                                  if (isFirstOfDate)
+                                    Positioned(
+                                      top: 6,
+                                      left: 6,
+                                      child: _buildDateBadge(story.createdAt),
+                                    ),
+                                  if (story.isVideo)
+                                    Positioned(
+                                      bottom: 6,
+                                      left: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.72),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.play_arrow_rounded,
+                                              size: 12,
+                                              color: Colors.white,
+                                            ),
+                                            Gap(2),
+                                            Text(
+                                              '0:15',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  if (!story.isExpired)
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: StitchColors.secondaryContainer
+                                              .withValues(alpha: 0.9),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          story.remainingTimeLabel,
+                                          style: const TextStyle(
+                                            color: StitchColors
+                                                .onSecondaryContainer,
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
-                          const Gap(8),
-                          Text(
-                            story.caption.isNotEmpty
-                                ? story.caption
-                                : 'Story tanpa caption',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
+                        );
+                      },
+                      childCount: _archivedStories.length,
+                    ),
+                  ),
+                ),
+              if (memoryVM.hasMemories)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4, bottom: 8),
+                          child: Text(
+                            'Kenangan',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
                               color: StitchColors.onSurface,
                             ),
                           ),
-                          const Gap(4),
-                          Text(
-                            'Dibuat: ${story.createdAt}',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: StitchColors.onSurfaceVariant,
-                            ),
-                          ),
-                          const Gap(12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              if (!isExpired)
-                                ElevatedButton.icon(
-                                  onPressed: isBusy
-                                      ? null
-                                      : () => _restoreStory(story),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor:
-                                        StitchColors.secondaryContainer,
-                                    foregroundColor:
-                                        StitchColors.onSecondaryContainer,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                  icon: isBusy
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: StitchColors
-                                                .onSecondaryContainer,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.restore_rounded,
-                                          size: 16,
-                                        ),
-                                  label: const Text(
-                                    'Kembalikan ke story',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                )
-                              else
-                                OutlinedButton.icon(
-                                  onPressed: null,
-                                  style: OutlinedButton.styleFrom(
-                                    disabledForegroundColor:
-                                        StitchColors.onSurfaceVariant,
-                                    side: BorderSide(
-                                      color: StitchColors.outlineVariant
-                                          .withValues(alpha: 0.4),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                  icon: const Icon(
-                                    Icons.schedule_outlined,
-                                    size: 15,
-                                  ),
-                                  label: const Text(
-                                    'Sudah lewat 24 jam',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              OutlinedButton.icon(
-                                onPressed:
-                                    isBusy ? null : () => _deleteStory(story),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: StitchColors.error,
-                                  side: BorderSide(
-                                    color: StitchColors.error
-                                        .withValues(alpha: 0.45),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                ),
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 16,
-                                ),
-                                label: const Text(
-                                  'Hapus',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                        ),
+                        MemoryCard(
+                          items: memoryVM.allItems,
+                          onShared: _loadAllArchives,
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: ShellLayoutMetrics.contentBottomPadding(context),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _buildPostsTab() {
+  Widget _buildPostsTab(MemoryViewModel memoryVM) {
     if (_isLoadingPosts && _archivedPosts.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(
@@ -726,259 +845,187 @@ class _ArchiveViewState extends State<ArchiveView>
       );
     }
 
-    if (_archivedPosts.isEmpty) {
-      return RefreshIndicator(
-        color: StitchColors.secondaryContainer,
-        backgroundColor: StitchColors.surfaceContainerHigh,
-        onRefresh: _loadArchivedPosts,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            SizedBox(
-              height: MediaQuery.of(context).size.height * 0.65,
-              child: _buildEmptyArchiveState(
-                icon: Icons.archive_outlined,
-                title: 'Belum ada arsip',
-                subtitle:
-                    'Postingan yang Anda arsipkan hanya dapat dilihat oleh Anda dan dapat dikembalikan kapan saja.',
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return RefreshIndicator(
       color: StitchColors.secondaryContainer,
       backgroundColor: StitchColors.surfaceContainerHigh,
-      onRefresh: _loadArchivedPosts,
+      onRefresh: _loadAllArchives,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView.separated(
+          child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(
-              18,
-              16,
-              18,
-              ShellLayoutMetrics.contentBottomPadding(context),
-            ),
-            itemCount: _archivedPosts.length,
-            separatorBuilder: (_, _) => const Gap(12),
-            itemBuilder: (context, index) {
-              final post = _archivedPosts[index];
-              final isBusy = _busyPostIds.contains(post.id);
-
-              return Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: StitchColors.surfaceContainer.withValues(alpha: 0.85),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: StitchColors.outlineVariant.withValues(alpha: 0.3),
+            slivers: [
+              if (_archivedPosts.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: _buildEmptyArchiveState(
+                      icon: Icons.archive_outlined,
+                      title: 'Belum ada arsip',
+                      subtitle:
+                          'Postingan yang Anda arsipkan hanya dapat dilihat oleh Anda dan dapat dikembalikan kapan saja.',
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: Container(
-                            width: 88,
-                            height: 88,
-                            color: StitchColors.surfaceContainerLowest,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (post.fullImageUrl.isNotEmpty)
-                                  Image.network(
-                                    post.fullImageUrl,
-                                    fit: BoxFit.cover,
-                                    webHtmlElementStrategy:
-                                        WebHtmlElementStrategy.fallback,
-                                    errorBuilder: (_, _, _) => const Icon(
-                                      Icons.broken_image_outlined,
-                                      color: StitchColors.outline,
-                                    ),
-                                  )
-                                else
-                                  const Center(
-                                    child: Icon(
-                                      Icons.article_outlined,
-                                      color: StitchColors.outline,
-                                    ),
-                                  ),
-                                if (post.slideCount > 1)
-                                  Positioned(
-                                    top: 6,
-                                    right: 6,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+                  sliver: SliverGrid(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      childAspectRatio: 1.0,
+                    ),
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final post = _archivedPosts[index];
+                        final currentKey = _dateKey(post.createDate);
+                        final isFirstOfDate = index == 0 ||
+                            _dateKey(_archivedPosts[index - 1].createDate) !=
+                                currentKey;
+                        final isVideo =
+                            post.mediaType.toLowerCase() == 'video';
+
+                        return GestureDetector(
+                          onTap: () => _openArchivedPostDetail(post),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              color: StitchColors.surfaceContainerLowest,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (post.fullImageUrl.isNotEmpty)
+                                    Image.network(
+                                      post.fullImageUrl,
+                                      fit: BoxFit.cover,
+                                      webHtmlElementStrategy:
+                                          WebHtmlElementStrategy.fallback,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.broken_image_outlined,
+                                        color: StitchColors.outline,
                                       ),
-                                      decoration: BoxDecoration(
-                                        color:
-                                            Colors.black.withValues(alpha: 0.7),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        '1/${post.slideCount}',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
+                                    )
+                                  else
+                                    Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(8),
+                                        child: Text(
+                                          post.caption,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color:
+                                                StitchColors.onSurfaceVariant,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const Gap(14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                post.caption.isNotEmpty
-                                    ? post.caption
-                                    : '(Tanpa caption)',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: StitchColors.onSurface,
-                                ),
-                              ),
-                              const Gap(6),
-                              Text(
-                                'Diposting: ${post.createDate}',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: StitchColors.onSurfaceVariant,
-                                ),
-                              ),
-                              if (post.archivedAt != null &&
-                                  post.archivedAt!.isNotEmpty)
-                                Text(
-                                  'Diarsipkan: ${post.archivedAt}',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: StitchColors.secondary,
-                                  ),
-                                ),
-                              const Gap(6),
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.favorite_outline,
-                                    size: 14,
-                                    color: StitchColors.pinkAccent,
-                                  ),
-                                  const Gap(4),
-                                  Text(
-                                    '${post.likeCount}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: StitchColors.onSurfaceVariant,
+                                  if (isFirstOfDate)
+                                    Positioned(
+                                      top: 6,
+                                      left: 6,
+                                      child: _buildDateBadge(post.createDate),
                                     ),
-                                  ),
-                                  const Gap(12),
-                                  const Icon(
-                                    Icons.mode_comment_outlined,
-                                    size: 14,
-                                    color: StitchColors.primary,
-                                  ),
-                                  const Gap(4),
-                                  Text(
-                                    '${post.commentCount}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: StitchColors.onSurfaceVariant,
+                                  if (isVideo)
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.7),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.play_arrow_rounded,
+                                          size: 14,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    )
+                                  else if (post.slideCount > 1)
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.7),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                              Icons.collections_outlined,
+                                              size: 11,
+                                              color: Colors.white,
+                                            ),
+                                            const Gap(2),
+                                            Text(
+                                              '${post.slideCount}',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ],
+                        );
+                      },
+                      childCount: _archivedPosts.length,
                     ),
-                    const Gap(12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ElevatedButton.icon(
-                          onPressed: isBusy ? null : () => _restorePost(post),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: StitchColors.secondaryContainer,
-                            foregroundColor: StitchColors.onSecondaryContainer,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          icon: isBusy
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: StitchColors.onSecondaryContainer,
-                                  ),
-                                )
-                              : const Icon(Icons.unarchive_outlined, size: 16),
-                          label: const Text(
-                            'Kembalikan ke profil',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: isBusy
-                              ? null
-                              : () => _deletePostPermanently(post),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: StitchColors.error,
-                            side: BorderSide(
-                              color: StitchColors.error.withValues(alpha: 0.45),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          icon: const Icon(Icons.delete_forever_outlined,
-                              size: 16),
-                          label: const Text(
-                            'Hapus permanen',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              if (memoryVM.hasMemories)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4, bottom: 8),
+                          child: Text(
+                            'Kenangan',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: StitchColors.onSurface,
+                            ),
+                          ),
+                        ),
+                        MemoryCard(
+                          items: memoryVM.allItems,
+                          onShared: _loadAllArchives,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: ShellLayoutMetrics.contentBottomPadding(context),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1037,12 +1084,7 @@ class _ArchiveViewState extends State<ArchiveView>
   }) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          28,
-          24,
-          28,
-          ShellLayoutMetrics.contentBottomPadding(context),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Container(

@@ -19,8 +19,10 @@ import 'package:ziesocial/view/login_view.dart';
 import 'package:ziesocial/view/profile_view.dart';
 import 'package:ziesocial/view/story_viewer_view.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
+import 'package:ziesocial/viewmodel/memory_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
+import 'package:ziesocial/widget/memory_card.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
 class HomeView extends StatefulWidget {
@@ -108,7 +110,12 @@ class _HomeViewState extends State<HomeView> {
         .fetchActiveStories(currentUserId: currentUserId);
     if (currentUserId != null && currentUserId > 0) {
       _fetchNotifications(currentUserId);
+      context
+          .read<MemoryViewModel>()
+          .fetchTodayMemories(userId: currentUserId);
       _profileRefreshNotifier.value++;
+    } else {
+      context.read<MemoryViewModel>().clear();
     }
   }
 
@@ -282,6 +289,7 @@ class _HomeViewState extends State<HomeView> {
 
   void _logout() {
     context.read<LoginViewModel>().logout();
+    context.read<MemoryViewModel>().clear();
     _selectedFilterNotifier.value = 'For You';
     _notificationsNotifier.value = const [];
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1535,6 +1543,7 @@ class _HomeFeedTabPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final postViewModel = context.watch<PostViewModel>();
     final storyViewModel = context.watch<StoryViewModel>();
+    final memoryViewModel = context.watch<MemoryViewModel>();
     final user = context.watch<LoginViewModel>().user;
     final currentUserId = user != null ? int.tryParse(user.id) : null;
 
@@ -1554,6 +1563,8 @@ class _HomeFeedTabPage extends StatelessWidget {
           await Future.wait([
             postViewModel.refresh(currentUserId: currentUserId),
             storyViewModel.fetchActiveStories(currentUserId: currentUserId),
+            if (currentUserId != null && currentUserId > 0)
+              memoryViewModel.fetchTodayMemories(userId: currentUserId),
           ]);
         },
         child: ValueListenableBuilder<String>(
@@ -1563,6 +1574,7 @@ class _HomeFeedTabPage extends StatelessWidget {
               context,
               postViewModel,
               storyViewModel,
+              memoryViewModel,
               user,
               currentUserId,
               selectedFilter,
@@ -1577,6 +1589,7 @@ class _HomeFeedTabPage extends StatelessWidget {
     BuildContext context,
     PostViewModel viewModel,
     StoryViewModel storyViewModel,
+    MemoryViewModel memoryViewModel,
     UserModel? currentUser,
     int? currentUserId,
     String selectedFilter,
@@ -1729,6 +1742,19 @@ class _HomeFeedTabPage extends StatelessWidget {
           ),
         ),
         const Gap(12),
+        if (currentUserId != null &&
+            currentUserId > 0 &&
+            memoryViewModel.shouldShowHomeCard) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: MemoryCard(
+              items: memoryViewModel.allItems,
+              onDismiss: () => memoryViewModel.dismissForToday(currentUserId),
+              onShared: onRefreshFeed,
+            ),
+          ),
+          const Gap(14),
+        ],
         SizedBox(
           height: 98,
           child: ListView.separated(

@@ -353,7 +353,7 @@ class _CreateStoryViewState extends State<CreateStoryView> {
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 24),
               child: Text(
-                'Pilih foto atau video untuk dibagikan selama 24 jam',
+                'Aktif selama 24 jam, lalu otomatis tersimpan di Arsip Story',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: StitchColors.onSurfaceVariant,

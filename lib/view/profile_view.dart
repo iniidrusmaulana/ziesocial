@@ -13,6 +13,7 @@ import 'package:ziesocial/model/user_model.dart';
 import 'package:ziesocial/view/archive_view.dart';
 import 'package:ziesocial/view/edit_profile_view.dart';
 import 'package:ziesocial/view/login_view.dart';
+import 'package:ziesocial/view/story_viewer_view.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
@@ -258,6 +259,42 @@ class _ProfileViewState extends State<ProfileView> {
     });
   }
 
+  Future<void> _openUserActiveStories() async {
+    final currentUser = context.read<LoginViewModel>().user;
+    final currentUserId =
+        currentUser != null ? int.tryParse(currentUser.id) : null;
+    final storyVM = context.read<StoryViewModel>();
+
+    final group = await storyVM.fetchUserActiveStories(
+      userId: widget.userId,
+      currentUserId: currentUserId,
+    );
+
+    if (!mounted || group == null || group.stories.isEmpty) {
+      if (mounted) {
+        await _fetchProfileData();
+      }
+      return;
+    }
+
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: ShellRouteNames.storyViewer),
+        builder: (_) => StoryViewerView(
+          groups: [group],
+          initialGroupIndex: 0,
+        ),
+      ),
+    );
+
+    if (mounted) {
+      await Future.wait([
+        _fetchProfileData(),
+        storyVM.fetchActiveStories(currentUserId: currentUserId),
+      ]);
+    }
+  }
+
   void _shareProfile(String username, String name) {
     final shareText = 'Lihat profil @$username ($name) di ZieSocial!';
     Clipboard.setData(ClipboardData(text: shareText));
@@ -485,6 +522,13 @@ class _ProfileViewState extends State<ProfileView> {
 
     final user = displayedUser ?? profile.user;
     final avatarUrl = user.fullAvatarUrl;
+    final storyVM = context.watch<StoryViewModel>();
+    final cachedGroup = storyVM.groupForUser(widget.userId);
+    final hasActiveStory =
+        profile.hasActiveStory || (cachedGroup != null && cachedGroup.stories.isNotEmpty);
+    final hasUnseenStory = hasActiveStory
+        ? (cachedGroup != null ? cachedGroup.hasUnviewed : profile.hasUnseenStory)
+        : false;
 
     return RefreshIndicator(
       color: StitchColors.secondaryContainer,
@@ -520,45 +564,62 @@ class _ProfileViewState extends State<ProfileView> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Avatar Berbentuk Lingkaran Besar dengan Story Ring Neon
-                        GestureDetector(
-                          onTap: isMe ? _openEditProfile : null,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Container(
+                        // Avatar Profil dengan indikator Story aktif
+                        Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            GestureDetector(
+                              onTap: hasActiveStory
+                                  ? _openUserActiveStories
+                                  : null,
+                              child: Container(
                                 width: 104,
                                 height: 104,
-                                padding: const EdgeInsets.all(3),
+                                padding: EdgeInsets.all(hasActiveStory ? 3 : 0),
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  gradient: StitchColors.storyRingGradient,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: StitchColors.secondaryContainer
-                                          .withValues(alpha: 0.35),
-                                      blurRadius: 20,
-                                    ),
-                                  ],
+                                  gradient: hasActiveStory && hasUnseenStory
+                                      ? StitchColors.storyRingGradient
+                                      : null,
+                                  color: hasActiveStory && !hasUnseenStory
+                                      ? StitchColors.outlineVariant
+                                          .withValues(alpha: 0.85)
+                                      : null,
+                                  boxShadow: hasActiveStory && hasUnseenStory
+                                      ? [
+                                          BoxShadow(
+                                            color: StitchColors
+                                                .secondaryContainer
+                                                .withValues(alpha: 0.35),
+                                            blurRadius: 20,
+                                          ),
+                                        ]
+                                      : null,
                                 ),
                                 child: Container(
-                                  padding: const EdgeInsets.all(3),
-                                  decoration: const BoxDecoration(
+                                  padding:
+                                      EdgeInsets.all(hasActiveStory ? 3 : 0),
+                                  decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: StitchColors.surface,
+                                    color: hasActiveStory
+                                        ? StitchColors.surface
+                                        : Colors.transparent,
                                   ),
                                   child: UserAvatar(
-                                    radius: 46,
+                                    radius: hasActiveStory ? 46 : 50,
                                     imageUrl: avatarUrl,
                                     displayName: user.name,
                                     fontSize: 36,
                                   ),
                                 ),
                               ),
-                              if (isMe)
-                                Positioned(
-                                  bottom: 2,
-                                  right: 2,
+                            ),
+                            if (isMe)
+                              Positioned(
+                                bottom: 2,
+                                right: 2,
+                                child: GestureDetector(
+                                  onTap: _openEditProfile,
                                   child: Container(
                                     padding: const EdgeInsets.all(7),
                                     decoration: BoxDecoration(
@@ -576,8 +637,8 @@ class _ProfileViewState extends State<ProfileView> {
                                     ),
                                   ),
                                 ),
-                            ],
-                          ),
+                              ),
+                          ],
                         ),
 
                         const Gap(14),

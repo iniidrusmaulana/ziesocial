@@ -75,12 +75,30 @@ CREATE TABLE IF NOT EXISTS `comments` (
   `post_id` INT(11) NOT NULL,
   `text` TEXT NOT NULL,
   `create_date` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `parent_id` INT(11) DEFAULT NULL,
+  `reply_to_user_id` INT(11) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `user_id` (`user_id`),
   KEY `post_id` (`post_id`),
+  KEY `idx_comments_parent` (`parent_id`),
   CONSTRAINT `comments_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `comments_ibfk_2` FOREIGN KEY (`post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+ALTER TABLE `comments`
+  ADD COLUMN IF NOT EXISTS `parent_id` INT(11) DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS `reply_to_user_id` INT(11) DEFAULT NULL;
+
+-- 5b. Tabel comment_likes
+CREATE TABLE IF NOT EXISTS `comment_likes` (
+  `id` INT(11) NOT NULL AUTO_INCREMENT,
+  `comment_id` INT(11) NOT NULL,
+  `user_id` INT(11) NOT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `unique_comment_like` (`comment_id`, `user_id`),
+  KEY `idx_comment` (`comment_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 6. Tabel follows
 CREATE TABLE IF NOT EXISTS `follows` (

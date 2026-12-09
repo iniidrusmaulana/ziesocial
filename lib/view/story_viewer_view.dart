@@ -3,6 +3,7 @@ import 'package:gap/gap.dart';
 import 'package:provider/provider.dart';
 import 'package:ziesocial/core/app_colors.dart';
 import 'package:ziesocial/model/story_model.dart';
+import 'package:ziesocial/view/profile_view.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
 import 'package:ziesocial/widget/story_video_player.dart';
@@ -280,6 +281,50 @@ class _StoryViewerViewState extends State<StoryViewerView>
     }
   }
 
+  Future<void> _handleRestoreFromArchive() async {
+    final user = context.read<LoginViewModel>().user;
+    final currentUserId = user != null ? int.tryParse(user.id) ?? 0 : 0;
+    if (currentUserId <= 0 || _isActionBusy || _currentStory.isExpired) return;
+
+    _pause();
+    setState(() => _isActionBusy = true);
+
+    final storyId = _currentStory.id;
+    final storyVM = context.read<StoryViewModel>();
+    final success = await storyVM.restoreStory(
+      storyId: storyId,
+      userId: currentUserId,
+    );
+
+    if (!mounted) return;
+    setState(() => _isActionBusy = false);
+
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: StitchColors.surfaceContainerHigh,
+          content: Text(
+            'Story dikembalikan ke story aktif.',
+            style: TextStyle(color: StitchColors.onSurface),
+          ),
+        ),
+      );
+      _removeCurrentStoryFromViewer();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: StitchColors.errorContainer,
+          content: Text(
+            storyVM.errorMessage ??
+                'Story sudah lewat 24 jam dan tidak bisa dikembalikan.',
+            style: const TextStyle(color: StitchColors.error),
+          ),
+        ),
+      );
+      _resume();
+    }
+  }
+
   void _removeCurrentStoryFromViewer() {
     final currentList = List<StoryModel>.from(_currentGroup.stories);
     currentList.removeAt(_storyIndex);
@@ -374,6 +419,272 @@ class _StoryViewerViewState extends State<StoryViewerView>
     });
   }
 
+  Future<void> _openStoryViewersSheet() async {
+    final user = context.read<LoginViewModel>().user;
+    final currentUserId = user != null ? int.tryParse(user.id) ?? 0 : 0;
+    final story = _currentStory;
+    if (currentUserId <= 0 || currentUserId != story.userId || _isActionBusy) {
+      return;
+    }
+
+    _pause();
+    final storyVM = context.read<StoryViewModel>();
+    Future<List<StoryViewerModel>> viewersFuture = storyVM.fetchStoryViewers(
+      storyId: story.id,
+      userId: currentUserId,
+    );
+
+    final selectedProfileId = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            return Container(
+              height: MediaQuery.of(sheetCtx).size.height * 0.58,
+              decoration: const BoxDecoration(
+                color: StitchColors.surfaceContainer,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    margin: const EdgeInsets.symmetric(vertical: 10),
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: StitchColors.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.visibility_outlined,
+                          size: 20,
+                          color: StitchColors.secondaryContainer,
+                        ),
+                        const Gap(8),
+                        const Expanded(
+                          child: Text(
+                            'Penonton Story',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: StitchColors.onSurface,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: StitchColors.onSurfaceVariant,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: StitchColors.outlineVariant),
+                  Expanded(
+                    child: FutureBuilder<List<StoryViewerModel>>(
+                      future: viewersFuture,
+                      builder: (_, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: StitchColors.secondaryContainer,
+                            ),
+                          );
+                        }
+
+                        if (snapshot.hasError) {
+                          final err = snapshot.error
+                              .toString()
+                              .replaceFirst('Exception: ', '');
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    err,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: StitchColors.error,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const Gap(12),
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      setSheetState(() {
+                                        viewersFuture =
+                                            storyVM.fetchStoryViewers(
+                                          storyId: story.id,
+                                          userId: currentUserId,
+                                        );
+                                      });
+                                    },
+                                    child: const Text('Coba Lagi'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+
+                        final viewers = snapshot.data ?? const [];
+                        if (viewers.length != _currentStory.viewCount &&
+                            mounted) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted) return;
+                            final stories =
+                                List<StoryModel>.from(_currentGroup.stories);
+                            if (_storyIndex < stories.length &&
+                                stories[_storyIndex].id == story.id) {
+                              stories[_storyIndex] = stories[_storyIndex]
+                                  .copyWith(viewCount: viewers.length);
+                              setState(() {
+                                _groups[_groupIndex] = _currentGroup.copyWith(
+                                  stories: stories,
+                                );
+                              });
+                            }
+                          });
+                        }
+
+                        if (viewers.isEmpty) {
+                          return const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.visibility_off_outlined,
+                                    size: 44,
+                                    color: StitchColors.onSurfaceVariant,
+                                  ),
+                                  Gap(10),
+                                  Text(
+                                    'Belum ada penonton',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: StitchColors.onSurface,
+                                    ),
+                                  ),
+                                  Gap(4),
+                                  Text(
+                                    'Pengguna lain yang membuka story Anda akan muncul di sini.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: StitchColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+
+                        return ListView.separated(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          itemCount: viewers.length,
+                          separatorBuilder: (_, _) => const Divider(
+                            height: 1,
+                            color: StitchColors.outlineVariant,
+                          ),
+                          itemBuilder: (_, idx) {
+                            final viewer = viewers[idx];
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              onTap: () => Navigator.pop(ctx, viewer.viewerId),
+                              leading: UserAvatar(
+                                radius: 20,
+                                imageUrl: viewer.fullAvatarUrl,
+                                displayName: viewer.name,
+                                fontSize: 13,
+                              ),
+                              title: Text(
+                                viewer.name.isNotEmpty
+                                    ? viewer.name
+                                    : '@${viewer.username}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: StitchColors.onSurface,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '@${viewer.username}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: StitchColors.secondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              trailing: Text(
+                                _formatRelativeTime(viewer.viewedAt),
+                                style: const TextStyle(
+                                  color: StitchColors.onSurfaceVariant,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (!mounted) return;
+    if (selectedProfileId != null && selectedProfileId > 0) {
+      await _openAuthorProfile(selectedProfileId);
+    } else if (!_isActionBusy) {
+      _resume();
+    }
+  }
+
+  Future<void> _openAuthorProfile(int authorId) async {
+    if (authorId <= 0 || _isActionBusy) return;
+    _pause();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProfileView(userId: authorId),
+      ),
+    );
+    if (mounted && !_isActionBusy) {
+      _resume();
+    }
+  }
+
   String _formatRelativeTime(String dateStr) {
     final parsed = DateTime.tryParse(dateStr);
     if (parsed == null) return dateStr;
@@ -408,10 +719,14 @@ class _StoryViewerViewState extends State<StoryViewerView>
           }
         },
         onVerticalDragEnd: (details) {
-          if (_dragOffsetY > 90 || (details.primaryVelocity ?? 0) > 550) {
+          final velocity = details.primaryVelocity ?? 0;
+          if (_dragOffsetY > 90 || velocity > 550) {
             Navigator.pop(context);
           } else {
             setState(() => _dragOffsetY = 0.0);
+            if (isOwner && velocity < -400) {
+              _openStoryViewersSheet();
+            }
           }
         },
         child: Transform.translate(
@@ -561,39 +876,52 @@ class _StoryViewerViewState extends State<StoryViewerView>
                             const Gap(12),
                             Row(
                               children: [
-                                UserAvatar(
-                                  radius: 18,
-                                  imageUrl: group.user.fullAvatarUrl,
-                                  displayName: group.user.name,
-                                  fontSize: 13,
-                                ),
-                                const Gap(10),
                                 Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        group.user.username.isNotEmpty
-                                            ? '@${group.user.username}'
-                                            : group.user.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 13.5,
+                                  child: GestureDetector(
+                                    onTap: () =>
+                                        _openAuthorProfile(group.user.id),
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Row(
+                                      children: [
+                                        UserAvatar(
+                                          radius: 18,
+                                          imageUrl: group.user.fullAvatarUrl,
+                                          displayName: group.user.name,
+                                          fontSize: 13,
                                         ),
-                                      ),
-                                      Text(
-                                        _formatRelativeTime(story.createdAt),
-                                        style: TextStyle(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.78),
-                                          fontSize: 11.5,
+                                        const Gap(10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                group.user.username.isNotEmpty
+                                                    ? '@${group.user.username}'
+                                                    : group.user.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13.5,
+                                                ),
+                                              ),
+                                              Text(
+                                                _formatRelativeTime(
+                                                  story.createdAt,
+                                                ),
+                                                style: TextStyle(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.78),
+                                                  fontSize: 11.5,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                                 if (isOwner && !widget.isArchivePreview)
@@ -626,7 +954,9 @@ class _StoryViewerViewState extends State<StoryViewerView>
                         Positioned(
                           left: 16,
                           right: 16,
-                          bottom: 24,
+                          bottom: widget.isArchivePreview
+                              ? (isOwner ? 156 : 104)
+                              : (isOwner ? 74 : 24),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 16,
@@ -644,6 +974,178 @@ class _StoryViewerViewState extends State<StoryViewerView>
                                 fontSize: 14,
                                 height: 1.4,
                               ),
+                            ),
+                          ),
+                        ),
+
+                      // Story Viewers Button (Owner Only)
+                      if (isOwner)
+                        Positioned(
+                          left: 14,
+                          bottom: widget.isArchivePreview ? 114 : 18,
+                          child: GestureDetector(
+                            onTap: _openStoryViewersSheet,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.68),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.18),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.visibility_outlined,
+                                    size: 17,
+                                    color: StitchColors.secondaryContainer,
+                                  ),
+                                  const Gap(7),
+                                  Text(
+                                    story.viewCount > 0
+                                        ? 'Dilihat oleh ${story.viewCount}'
+                                        : 'Belum ada penonton',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const Gap(4),
+                                  Icon(
+                                    Icons.keyboard_arrow_up_rounded,
+                                    size: 16,
+                                    color: Colors.white.withValues(alpha: 0.8),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // Archive Preview Action Bar (Restore / Expired / Delete)
+                      if (widget.isArchivePreview && isOwner)
+                        Positioned(
+                          left: 14,
+                          right: 14,
+                          bottom: 16,
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.14),
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(
+                                    !story.isExpired
+                                        ? story.remainingTimeLabel
+                                        : (story.isAutoArchived
+                                            ? 'Diarsipkan otomatis setelah 24 jam'
+                                            : 'Story sudah lewat 24 jam'),
+                                    style: TextStyle(
+                                      color: !story.isExpired
+                                          ? StitchColors.secondaryContainer
+                                          : StitchColors.onSurfaceVariant,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: story.isExpired
+                                          ? OutlinedButton.icon(
+                                              onPressed: null,
+                                              style: OutlinedButton.styleFrom(
+                                                disabledForegroundColor:
+                                                    StitchColors
+                                                        .onSurfaceVariant,
+                                                side: BorderSide(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.2),
+                                                ),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                              ),
+                                              icon: const Icon(
+                                                Icons.schedule_outlined,
+                                                size: 16,
+                                              ),
+                                              label: const Text(
+                                                'Sudah lewat 24 jam',
+                                                style: TextStyle(fontSize: 12),
+                                              ),
+                                            )
+                                          : ElevatedButton.icon(
+                                              onPressed: _isActionBusy
+                                                  ? null
+                                                  : _handleRestoreFromArchive,
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: StitchColors
+                                                    .secondaryContainer,
+                                                foregroundColor: StitchColors
+                                                    .onSecondaryContainer,
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                              ),
+                                              icon: const Icon(
+                                                Icons.restore_rounded,
+                                                size: 16,
+                                              ),
+                                              label: const Text(
+                                                'Kembalikan ke story',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                    ),
+                                    const Gap(8),
+                                    OutlinedButton.icon(
+                                      onPressed: _isActionBusy
+                                          ? null
+                                          : _handleDeleteStory,
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: StitchColors.error,
+                                        side: BorderSide(
+                                          color: StitchColors.error
+                                              .withValues(alpha: 0.5),
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Hapus',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),

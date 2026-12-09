@@ -38,6 +38,37 @@ class StoryViewModel extends ChangeNotifier {
         .toList();
   }
 
+  StoryGroupModel? groupForUser(int userId) {
+    for (final group in _storyGroups) {
+      if (group.user.id == userId && group.stories.isNotEmpty) {
+        return group;
+      }
+    }
+    return null;
+  }
+
+  Future<StoryGroupModel?> fetchUserActiveStories({
+    required int userId,
+    int? currentUserId,
+  }) async {
+    try {
+      String url = '${ApiConstants.readStories}?user_id=$userId';
+      if (currentUserId != null && currentUserId > 0) {
+        url = '$url&current_user_id=$currentUserId';
+      }
+      final response = await _apiClient.get(url);
+      if (response['data'] is List) {
+        final list = response['data'] as List;
+        if (list.isNotEmpty) {
+          return StoryGroupModel.fromJson(
+            Map<String, dynamic>.from(list.first),
+          );
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> fetchActiveStories({int? currentUserId}) async {
     _isLoading = true;
     _errorMessage = null;
@@ -182,6 +213,42 @@ class StoryViewModel extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  Future<List<StoryViewerModel>> fetchStoryViewers({
+    required int storyId,
+    required int userId,
+  }) async {
+    final response = await _apiClient.get(
+      '${ApiConstants.storyViewers}?story_id=$storyId&user_id=$userId',
+    );
+    final viewers = (response['data'] is List)
+        ? (response['data'] as List)
+            .map(
+              (item) =>
+                  StoryViewerModel.fromJson(Map<String, dynamic>.from(item)),
+            )
+            .toList()
+        : <StoryViewerModel>[];
+
+    final count =
+        int.tryParse(response['view_count']?.toString() ?? '') ?? viewers.length;
+    bool updated = false;
+    _storyGroups = _storyGroups.map((group) {
+      final nextStories = group.stories.map((s) {
+        if (s.id == storyId && s.viewCount != count) {
+          updated = true;
+          return s.copyWith(viewCount: count);
+        }
+        return s;
+      }).toList();
+      return group.copyWith(stories: nextStories);
+    }).toList();
+    if (updated) {
+      notifyListeners();
+    }
+
+    return viewers;
   }
 
   Future<List<StoryModel>> fetchArchivedStories({required int userId}) async {

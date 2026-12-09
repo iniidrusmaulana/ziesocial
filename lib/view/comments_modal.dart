@@ -33,19 +33,93 @@ class CommentsModal extends StatefulWidget {
 
 class _CommentsModalState extends State<CommentsModal> {
   final TextEditingController _commentController = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
+
+  int? _replyParentId;
+  int? _replyToUserId;
+  String? _replyToUsername;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<CommentViewModel>().fetchComments(widget.post.id);
+      final user = context.read<LoginViewModel>().user;
+      final uid = user != null ? int.tryParse(user.id) : null;
+      context.read<CommentViewModel>().fetchComments(
+            widget.post.id,
+            currentUserId: uid,
+          );
     });
   }
 
   @override
   void dispose() {
     _commentController.dispose();
+    _inputFocusNode.dispose();
     super.dispose();
+  }
+
+  void _redirectToLogin(String message) {
+    final tabNavigator = Navigator.of(context);
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.of(context);
+    tabNavigator.pop();
+    messenger.showSnackBar(
+      SnackBar(
+        backgroundColor: StitchColors.surfaceContainerHigh,
+        content: Text(
+          message,
+          style: const TextStyle(color: StitchColors.onSurface),
+        ),
+      ),
+    );
+    rootNavigator.push(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: ShellRouteNames.login),
+        builder: (_) => const LoginView(),
+      ),
+    );
+  }
+
+  void _startReply(CommentModel target, String targetUsername) {
+    final currentUser = context.read<LoginViewModel>().user;
+    if (currentUser == null) {
+      _redirectToLogin('Silakan login untuk membalas komentar.');
+      return;
+    }
+
+    final effectiveParentId =
+        target.isReply ? target.parentId! : target.id;
+    setState(() {
+      _replyParentId = effectiveParentId;
+      _replyToUserId = target.userId;
+      _replyToUsername = targetUsername;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  void _cancelReply() {
+    setState(() {
+      _replyParentId = null;
+      _replyToUserId = null;
+      _replyToUsername = null;
+    });
+  }
+
+  Future<void> _handleToggleLike(CommentModel comment) async {
+    final currentUser = context.read<LoginViewModel>().user;
+    if (currentUser == null) {
+      _redirectToLogin('Silakan login untuk menyukai komentar.');
+      return;
+    }
+
+    final userId = int.tryParse(currentUser.id) ?? 0;
+    if (userId <= 0) return;
+
+    await context.read<CommentViewModel>().toggleLike(
+          userId: userId,
+          commentId: comment.id,
+        );
   }
 
   Future<void> _submitComment() async {
@@ -54,45 +128,31 @@ class _CommentsModalState extends State<CommentsModal> {
 
     final currentUser = context.read<LoginViewModel>().user;
     if (currentUser == null) {
-      final navigator = Navigator.of(context);
-      final rootNavigator = Navigator.of(context, rootNavigator: true);
-      final messenger = ScaffoldMessenger.of(context);
-      navigator.pop();
-      messenger.showSnackBar(
-        const SnackBar(
-          backgroundColor: StitchColors.surfaceContainerHigh,
-          content: Text(
-            'Silakan login untuk menambahkan komentar.',
-            style: TextStyle(color: StitchColors.onSurface),
-          ),
-        ),
-      );
-      rootNavigator.push(
-        MaterialPageRoute(
-          settings: const RouteSettings(name: ShellRouteNames.login),
-          builder: (_) => const LoginView(),
-        ),
-      );
+      _redirectToLogin('Silakan login untuk menambahkan komentar.');
       return;
     }
 
     final userId = int.tryParse(currentUser.id) ?? 0;
+    final parentId = _replyParentId;
+    final replyToUserId = _replyToUserId;
+
     final newCount = await context.read<CommentViewModel>().addComment(
           userId: userId,
           postId: widget.post.id,
           text: text,
+          parentId: parentId,
+          replyToUserId: replyToUserId,
         );
 
-    if (newCount != null) {
+    if (newCount != null && mounted) {
       _commentController.clear();
-      if (mounted) {
-        context.read<PostViewModel>().updateCommentCount(
-              widget.post.id,
-              newCount,
-              latestCommentText: text,
-              latestCommentUser: currentUser.username,
-            );
-      }
+      _cancelReply();
+      context.read<PostViewModel>().updateCommentCount(
+            widget.post.id,
+            newCount,
+            latestCommentText: text,
+            latestCommentUser: currentUser.username,
+          );
     }
   }
 
@@ -104,13 +164,15 @@ class _CommentsModalState extends State<CommentsModal> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: StitchColors.surfaceContainerHigh,
-        title: const Text(
-          'Hapus Komentar',
-          style: TextStyle(color: StitchColors.onSurface),
+        title: Text(
+          comment.isReply ? 'Hapus Balasan' : 'Hapus Komentar',
+          style: const TextStyle(color: StitchColors.onSurface),
         ),
-        content: const Text(
-          'Apakah Anda yakin ingin menghapus komentar ini?',
-          style: TextStyle(color: StitchColors.onSurfaceVariant),
+        content: Text(
+          comment.isReply
+              ? 'Apakah Anda yakin ingin menghapus balasan ini?'
+              : 'Menghapus komentar utama juga akan menghapus semua balasannya. Lanjutkan?',
+          style: const TextStyle(color: StitchColors.onSurfaceVariant),
         ),
         actions: [
           TextButton(
@@ -131,23 +193,37 @@ class _CommentsModalState extends State<CommentsModal> {
 
     if (confirmed == true && mounted) {
       final userId = int.tryParse(currentUser.id) ?? 0;
-      final newCount = await context.read<CommentViewModel>().deleteComment(
-            userId: userId,
-            commentId: comment.id,
-            postId: widget.post.id,
-          );
+      final commentVM = context.read<CommentViewModel>();
+      final newCount = await commentVM.deleteComment(
+        userId: userId,
+        commentId: comment.id,
+        postId: widget.post.id,
+        parentId: comment.parentId,
+      );
 
       if (newCount != null && mounted) {
-        final remaining = context.read<CommentViewModel>().comments;
-        final lastComment = remaining.isNotEmpty ? remaining.last : null;
+        final remaining = commentVM.comments;
+        final latest = remaining.isNotEmpty ? remaining.first : null;
         context.read<PostViewModel>().updateCommentCount(
               widget.post.id,
               newCount,
-              latestCommentText: lastComment?.text ?? '',
-              latestCommentUser: lastComment?.author?.username ?? '',
+              latestCommentText: latest?.text ?? '',
+              latestCommentUser: latest?.author?.username ?? '',
             );
       }
     }
+  }
+
+  String _formatCompactTime(String dateStr) {
+    final parsed = DateTime.tryParse(dateStr);
+    if (parsed == null) return dateStr;
+    final diff = DateTime.now().difference(parsed);
+    if (diff.inMinutes < 1) return 'Baru saja';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m';
+    if (diff.inHours < 24) return '${diff.inHours}j';
+    if (diff.inDays < 7) return '${diff.inDays}h';
+    final parts = dateStr.split(' ');
+    return parts.isNotEmpty ? parts[0] : dateStr;
   }
 
   @override
@@ -159,14 +235,13 @@ class _CommentsModalState extends State<CommentsModal> {
     final postAuthorId = widget.post.author?.id ?? 0;
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.82,
+      height: MediaQuery.of(context).size.height * 0.84,
       decoration: const BoxDecoration(
         color: StitchColors.surfaceContainer,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: Column(
         children: [
-          // Drag handle
           Container(
             margin: const EdgeInsets.symmetric(vertical: 10),
             width: 40,
@@ -176,21 +251,40 @@ class _CommentsModalState extends State<CommentsModal> {
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-
-          // Header
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Komentar',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: StitchColors.onSurface,
+                const Expanded(
+                  child: Text(
+                    'Komentar',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: StitchColors.onSurface,
+                    ),
                   ),
                 ),
+                _buildSortChip(
+                  label: 'Terbaru',
+                  selected: commentVM.sortBy == 'newest',
+                  onTap: () => commentVM.fetchComments(
+                    widget.post.id,
+                    currentUserId: currentUserId > 0 ? currentUserId : null,
+                    sort: 'newest',
+                  ),
+                ),
+                const Gap(6),
+                _buildSortChip(
+                  label: 'Populer',
+                  selected: commentVM.sortBy == 'popular',
+                  onTap: () => commentVM.fetchComments(
+                    widget.post.id,
+                    currentUserId: currentUserId > 0 ? currentUserId : null,
+                    sort: 'popular',
+                  ),
+                ),
+                const Gap(4),
                 IconButton(
                   icon: const Icon(
                     Icons.close,
@@ -203,15 +297,57 @@ class _CommentsModalState extends State<CommentsModal> {
             ),
           ),
           const Divider(height: 1, color: StitchColors.outlineVariant),
-
-          // List Komentar
           Expanded(
             child: _buildCommentList(commentVM, currentUserId, postAuthorId),
           ),
-
           const Divider(height: 1, color: StitchColors.outlineVariant),
-
-          // Input Bar Komentar
+          if (_replyToUsername != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: StitchColors.surfaceContainerHigh.withValues(alpha: 0.75),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Membalas @$_replyToUsername',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: StitchColors.secondaryContainer,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: _cancelReply,
+                    borderRadius: BorderRadius.circular(999),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Batal',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: StitchColors.onSurfaceVariant,
+                            ),
+                          ),
+                          Gap(2),
+                          Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: StitchColors.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           SafeArea(
             top: false,
             bottom: false,
@@ -225,7 +361,7 @@ class _CommentsModalState extends State<CommentsModal> {
               child: Row(
                 children: [
                   UserAvatar(
-                    radius: 17,
+                    radius: 16,
                     imageUrl: currentUser?.fullAvatarUrl,
                     displayName: currentUser?.name,
                     fontSize: 12,
@@ -234,22 +370,25 @@ class _CommentsModalState extends State<CommentsModal> {
                   Expanded(
                     child: TextField(
                       controller: _commentController,
+                      focusNode: _inputFocusNode,
                       textCapitalization: TextCapitalization.sentences,
                       style: const TextStyle(
                         color: StitchColors.onSurface,
                         fontSize: 13.5,
                       ),
                       decoration: InputDecoration(
-                        hintText: currentUser != null
-                            ? 'Tambahkan komentar sebagai @${currentUser.username}...'
-                            : 'Login untuk menulis komentar...',
+                        hintText: _replyToUsername != null
+                            ? 'Tulis balasan untuk @$_replyToUsername...'
+                            : (currentUser != null
+                                ? 'Tambahkan komentar sebagai @${currentUser.username}...'
+                                : 'Login untuk menulis komentar...'),
                         hintStyle: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 12.5,
                           color: StitchColors.onSurfaceVariant,
                         ),
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 11,
+                          horizontal: 14,
+                          vertical: 10,
                         ),
                         filled: true,
                         fillColor: StitchColors.surfaceContainerLow,
@@ -292,6 +431,41 @@ class _CommentsModalState extends State<CommentsModal> {
     );
   }
 
+  Widget _buildSortChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? StitchColors.secondaryContainer.withValues(alpha: 0.2)
+              : StitchColors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? StitchColors.secondaryContainer
+                : StitchColors.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: selected
+                ? StitchColors.secondaryContainer
+                : StitchColors.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildCommentList(
     CommentViewModel vm,
     int currentUserId,
@@ -314,11 +488,15 @@ class _CommentsModalState extends State<CommentsModal> {
             children: [
               Text(
                 vm.errorMessage!,
+                textAlign: TextAlign.center,
                 style: const TextStyle(color: StitchColors.error),
               ),
               const Gap(8),
               ElevatedButton(
-                onPressed: () => vm.fetchComments(widget.post.id),
+                onPressed: () => vm.fetchComments(
+                  widget.post.id,
+                  currentUserId: currentUserId > 0 ? currentUserId : null,
+                ),
                 child: const Text('Coba Lagi'),
               ),
             ],
@@ -340,101 +518,334 @@ class _CommentsModalState extends State<CommentsModal> {
       );
     }
 
-    final currentUser = context.watch<LoginViewModel>().user;
-
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       itemCount: vm.comments.length,
       itemBuilder: (context, index) {
-        final comment = vm.comments[index];
-        final isMyComment = currentUserId > 0 && comment.userId == currentUserId;
-        final authorName = isMyComment && currentUser != null
-            ? currentUser.name
-            : (comment.author?.name ?? 'Anonim');
-        final username = isMyComment && currentUser != null
-            ? currentUser.username
-            : (comment.author?.username ?? '');
-        final avatarUrl = isMyComment && currentUser != null
-            ? currentUser.fullAvatarUrl
-            : (comment.author?.fullAvatarUrl ?? '');
-        final isOwner = currentUserId > 0 &&
-            (currentUserId == comment.userId || currentUserId == postAuthorId);
+        final parent = vm.comments[index];
+        final visibleReplies = vm.visibleRepliesFor(parent);
+        final hiddenCount = vm.hiddenReplyCountFor(parent);
+        final isExpanded = vm.isRepliesExpanded(parent.id);
+        final isLoadingReplies = vm.isLoadingReplies(parent.id);
+        final hasMore = vm.hasMoreReplies(parent.id);
 
         return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              GestureDetector(
-                onTap: () {
-                  if (comment.author != null) {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            ProfileView(userId: comment.author!.id),
-                      ),
-                    );
-                  }
-                },
-                child: UserAvatar(
-                  radius: 17,
-                  imageUrl: avatarUrl,
-                  displayName: authorName,
-                  fontSize: 12,
-                ),
+              _buildCommentRow(
+                comment: parent,
+                currentUserId: currentUserId,
+                postAuthorId: postAuthorId,
+                isReply: false,
               ),
-              const Gap(12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    RichText(
-                      text: TextSpan(
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          color: StitchColors.onSurface,
-                          height: 1.35,
+              if (visibleReplies.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 40, top: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final reply in visibleReplies)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: _buildCommentRow(
+                            comment: reply,
+                            currentUserId: currentUserId,
+                            postAuthorId: postAuthorId,
+                            isReply: true,
+                          ),
                         ),
-                        children: [
-                          TextSpan(
-                            text: '@$username  ',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: StitchColors.primary,
+                    ],
+                  ),
+                ),
+              if (parent.replyCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 40, top: 2),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (isLoadingReplies)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 4),
+                          child: SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: StitchColors.secondaryContainer,
                             ),
                           ),
-                          TextSpan(text: comment.text),
-                        ],
-                      ),
-                    ),
-                    const Gap(4),
-                    Text(
-                      comment.createDate,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: StitchColors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (isOwner)
-                IconButton(
-                  icon: const Icon(
-                    Icons.delete_outline,
-                    size: 18,
-                    color: StitchColors.error,
+                        )
+                      else if (!isExpanded && hiddenCount > 0)
+                        InkWell(
+                          onTap: () => vm.loadReplies(
+                            parent.id,
+                            currentUserId:
+                                currentUserId > 0 ? currentUserId : null,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 20,
+                                  height: 1,
+                                  color: StitchColors.outlineVariant,
+                                ),
+                                const Gap(8),
+                                Text(
+                                  'Lihat $hiddenCount balasan lainnya',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: StitchColors.secondaryContainer,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (isExpanded && hasMore)
+                        InkWell(
+                          onTap: () => vm.loadReplies(
+                            parent.id,
+                            currentUserId:
+                                currentUserId > 0 ? currentUserId : null,
+                            loadMore: true,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              'Lihat $hiddenCount balasan lainnya',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: StitchColors.secondaryContainer,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (isExpanded && !isLoadingReplies)
+                        InkWell(
+                          onTap: () => vm.collapseReplies(parent.id),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              'Sembunyikan balasan',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: StitchColors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  splashRadius: 16,
-                  onPressed: () => _deleteComment(comment),
                 ),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCommentRow({
+    required CommentModel comment,
+    required int currentUserId,
+    required int postAuthorId,
+    required bool isReply,
+  }) {
+    final currentUser = context.watch<LoginViewModel>().user;
+    final isMyComment = currentUserId > 0 && comment.userId == currentUserId;
+    final authorName = isMyComment && currentUser != null
+        ? currentUser.name
+        : (comment.author?.name ?? 'Anonim');
+    final username = isMyComment && currentUser != null
+        ? currentUser.username
+        : (comment.author?.username ?? 'user');
+    final avatarUrl = isMyComment && currentUser != null
+        ? currentUser.fullAvatarUrl
+        : (comment.author?.fullAvatarUrl ?? '');
+    final canDelete = currentUserId > 0 &&
+        (currentUserId == comment.userId || currentUserId == postAuthorId);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: () {
+            final targetId = comment.author?.id ?? comment.userId;
+            if (targetId > 0) {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileView(userId: targetId),
+                ),
+              );
+            }
+          },
+          child: UserAvatar(
+            radius: isReply ? 13 : 16,
+            imageUrl: avatarUrl,
+            displayName: authorName,
+            fontSize: isReply ? 10 : 12,
+          ),
+        ),
+        const Gap(10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 2,
+                children: [
+                  Text(
+                    '@$username',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: StitchColors.primary,
+                    ),
+                  ),
+                  if (comment.isCreator)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: StitchColors.secondaryContainer
+                            .withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: StitchColors.secondaryContainer
+                              .withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: const Text(
+                        'Pembuat',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: StitchColors.secondaryContainer,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const Gap(2),
+              RichText(
+                text: TextSpan(
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: StitchColors.onSurface,
+                    height: 1.35,
+                  ),
+                  children: [
+                    if (isReply &&
+                        comment.replyToUsername != null &&
+                        comment.replyToUsername!.isNotEmpty)
+                      TextSpan(
+                        text: '@${comment.replyToUsername} ',
+                        style: const TextStyle(
+                          color: StitchColors.secondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    TextSpan(text: comment.text),
+                  ],
+                ),
+              ),
+              const Gap(4),
+              Wrap(
+                spacing: 12,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    _formatCompactTime(comment.createDate),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: StitchColors.onSurfaceVariant,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => _startReply(comment, username),
+                    borderRadius: BorderRadius.circular(6),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 2),
+                      child: Text(
+                        'Balas',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: StitchColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (canDelete)
+                    InkWell(
+                      onTap: () => _deleteComment(comment),
+                      borderRadius: BorderRadius.circular(6),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          'Hapus',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: StitchColors.error,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const Gap(6),
+        InkWell(
+          onTap: () => _handleToggleLike(comment),
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  comment.likedByMe ? Icons.favorite : Icons.favorite_border,
+                  size: 16,
+                  color: comment.likedByMe
+                      ? StitchColors.pinkAccent
+                      : StitchColors.onSurfaceVariant,
+                ),
+                if (comment.likeCount > 0) ...[
+                  const Gap(1),
+                  Text(
+                    '${comment.likeCount}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: comment.likedByMe
+                          ? StitchColors.pinkAccent
+                          : StitchColors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

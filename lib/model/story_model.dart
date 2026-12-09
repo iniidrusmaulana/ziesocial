@@ -14,6 +14,7 @@ class StoryModel {
   final bool isViewed;
   final bool isArchived;
   final String? archivedAt;
+  final String archiveSource;
   final String authorUsername;
   final String authorName;
   final String authorAvatar;
@@ -31,6 +32,7 @@ class StoryModel {
     this.isViewed = false,
     this.isArchived = false,
     this.archivedAt,
+    this.archiveSource = 'manual',
     this.authorUsername = '',
     this.authorName = '',
     this.authorAvatar = '',
@@ -61,6 +63,8 @@ class StoryModel {
       isViewed: json['is_viewed'] == true || json['is_viewed'] == 1,
       isArchived: json['is_archived'] == true || json['is_archived'] == 1,
       archivedAt: json['archived_at']?.toString(),
+      archiveSource: json['archive_source']?.toString() ??
+          (remaining <= 0 ? 'auto' : 'manual'),
       authorUsername: json['author_username']?.toString() ?? '',
       authorName: json['author_name']?.toString() ?? '',
       authorAvatar: json['author_avatar']?.toString() ?? '',
@@ -71,6 +75,7 @@ class StoryModel {
   String get fullAuthorAvatarUrl => ApiConstants.getImageUrl(authorAvatar);
   bool get isVideo => mediaType.toLowerCase() == 'video';
   bool get isExpired => remainingSeconds <= 0;
+  bool get isAutoArchived => archiveSource == 'auto';
 
   String get remainingTimeLabel {
     if (remainingSeconds <= 0) return 'Sudah lewat 24 jam';
@@ -98,6 +103,7 @@ class StoryModel {
     bool? isViewed,
     bool? isArchived,
     String? archivedAt,
+    String? archiveSource,
     String? authorUsername,
     String? authorName,
     String? authorAvatar,
@@ -115,11 +121,40 @@ class StoryModel {
       isViewed: isViewed ?? this.isViewed,
       isArchived: isArchived ?? this.isArchived,
       archivedAt: archivedAt ?? this.archivedAt,
+      archiveSource: archiveSource ?? this.archiveSource,
       authorUsername: authorUsername ?? this.authorUsername,
       authorName: authorName ?? this.authorName,
       authorAvatar: authorAvatar ?? this.authorAvatar,
     );
   }
+}
+
+class StoryViewerModel {
+  final int viewerId;
+  final String username;
+  final String name;
+  final String avatar;
+  final String viewedAt;
+
+  StoryViewerModel({
+    required this.viewerId,
+    required this.username,
+    required this.name,
+    required this.avatar,
+    required this.viewedAt,
+  });
+
+  factory StoryViewerModel.fromJson(Map<String, dynamic> json) {
+    return StoryViewerModel(
+      viewerId: int.tryParse(json['viewer_id']?.toString() ?? '') ?? 0,
+      username: json['username']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      avatar: json['avatar']?.toString() ?? '',
+      viewedAt: json['viewed_at']?.toString() ?? '',
+    );
+  }
+
+  String get fullAvatarUrl => ApiConstants.getImageUrl(avatar);
 }
 
 class StoryGroupModel {
