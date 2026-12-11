@@ -15,6 +15,8 @@ import 'package:ziesocial/viewmodel/comment_viewmodel.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/profile_viewmodel.dart';
+import 'package:ziesocial/widget/feed_video_player.dart';
+import 'package:ziesocial/widget/mention_text.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
 class PostCard extends StatefulWidget {
@@ -37,13 +39,28 @@ class _PostCardState extends State<PostCard> {
   bool _showHeartPop = false;
   Timer? _heartTimer;
   final TextEditingController _quickCommentController = TextEditingController();
+  final PageController _slidePageController = PageController();
+  int _currentSlideIndex = 0;
   bool _isPostingComment = false;
 
   @override
   void dispose() {
     _heartTimer?.cancel();
     _quickCommentController.dispose();
+    _slidePageController.dispose();
     super.dispose();
+  }
+
+  void _preloadAdjacentSlides(List<PostMediaModel> slides, int index) {
+    if (!mounted) return;
+    for (final adj in [index - 1, index + 1]) {
+      if (adj >= 0 && adj < slides.length && !slides[adj].isVideo) {
+        final url = slides[adj].fullUrl;
+        if (url.isNotEmpty) {
+          precacheImage(NetworkImage(url), context).catchError((_) {});
+        }
+      }
+    }
   }
 
   void _requireLoginPrompt(String message) {
@@ -650,143 +667,9 @@ class _PostCardState extends State<PostCard> {
 
           const Gap(14),
 
-          // 2. Post Media with Double-Tap Heart Animation & Overlay Badges
-          if (post.fullImageUrl.isNotEmpty)
-            GestureDetector(
-              onDoubleTap: _handleDoubleTapLike,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  width: double.infinity,
-                  constraints: const BoxConstraints(
-                    minHeight: 240,
-                    maxHeight: 460,
-                  ),
-                  color: StitchColors.surfaceContainerLowest,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Image.network(
-                        post.fullImageUrl,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-                        loadingBuilder: (context, child, loadingProgress) {
-                          if (loadingProgress == null) return child;
-                          return Container(
-                            height: 320,
-                            alignment: Alignment.center,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: StitchColors.secondaryContainer,
-                              value: loadingProgress.expectedTotalBytes != null
-                                  ? loadingProgress.cumulativeBytesLoaded /
-                                      loadingProgress.expectedTotalBytes!
-                                  : null,
-                            ),
-                          );
-                        },
-                        errorBuilder: (context, error, stackTrace) {
-                          return Container(
-                            height: 260,
-                            color: StitchColors.surfaceContainerLowest,
-                            alignment: Alignment.center,
-                            child: const Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.broken_image_outlined,
-                                  size: 48,
-                                  color: StitchColors.outline,
-                                ),
-                                Gap(8),
-                                Text(
-                                  'Gagal memuat gambar',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: StitchColors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-
-                      // Top-Right Badge Overlay (Stitch style)
-                      Positioned(
-                        top: 12,
-                        right: 12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: StitchColors.surfaceContainerLowest
-                                .withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.08),
-                            ),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.auto_awesome,
-                                size: 13,
-                                color: StitchColors.secondaryContainer,
-                              ),
-                              Gap(4),
-                              Text(
-                                'ZIESOCIAL',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.6,
-                                  color: StitchColors.onSurface,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      // Heart Splash Animation on Double Tap
-                      IgnorePointer(
-                        child: AnimatedScale(
-                          scale: _showHeartPop ? 1.0 : 0.4,
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.elasticOut,
-                          child: AnimatedOpacity(
-                            opacity: _showHeartPop ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 220),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: StitchColors.pinkGlow
-                                        .withValues(alpha: 0.6),
-                                    blurRadius: 32,
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(
-                                Icons.favorite,
-                                size: 88,
-                                color: StitchColors.pinkGlow,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          // 2. Post Media (Multi-Slide Carousel + Feed Video + Double-Tap Heart)
+          if (post.media.isNotEmpty)
+            _buildMediaCarousel(context, post),
 
           const Gap(14),
 
@@ -957,25 +840,18 @@ class _PostCardState extends State<PostCard> {
           // 4. Caption & Hashtags
           if (post.caption.isNotEmpty) ...[
             const Gap(12),
-            RichText(
-              text: TextSpan(
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: StitchColors.onSurface,
-                  height: 1.4,
-                ),
-                children: [
-                  TextSpan(
-                    text: '@$username  ',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: StitchColors.primary,
-                    ),
-                  ),
-                  TextSpan(
-                    text: cleanCaption.isNotEmpty ? cleanCaption : post.caption,
-                  ),
-                ],
+            MentionText(
+              prefixText: '@$username  ',
+              prefixStyle: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: StitchColors.primary,
+                fontSize: 14,
+              ),
+              text: cleanCaption.isNotEmpty ? cleanCaption : post.caption,
+              style: const TextStyle(
+                fontSize: 14,
+                color: StitchColors.onSurface,
+                height: 1.4,
               ),
             ),
             if (tags.isNotEmpty) ...[
@@ -1130,6 +1006,257 @@ class _PostCardState extends State<PostCard> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildMediaCarousel(BuildContext context, PostModel post) {
+    final slides = post.media;
+    final hasMultiple = slides.length > 1;
+    final safeIndex = _currentSlideIndex.clamp(0, slides.length - 1);
+    final isWideScreen = MediaQuery.sizeOf(context).width >= 600;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            width: double.infinity,
+            height: 360,
+            color: StitchColors.surfaceContainerLowest,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                PageView.builder(
+                  controller: _slidePageController,
+                  itemCount: slides.length,
+                  onPageChanged: (idx) {
+                    setState(() => _currentSlideIndex = idx);
+                    _preloadAdjacentSlides(slides, idx);
+                  },
+                  itemBuilder: (context, index) {
+                    final slide = slides[index];
+                    if (slide.isVideo) {
+                      return FeedVideoPlayer(
+                        key: ValueKey<String>(
+                          'post_${post.id}_s_${slide.id}_$index',
+                        ),
+                        playerId: 'post_${post.id}_slide_${slide.id}_$index',
+                        videoUrl: slide.fullUrl,
+                        isActiveSlide: index == safeIndex,
+                        onDoubleTap: _handleDoubleTapLike,
+                      );
+                    }
+                    return GestureDetector(
+                      onDoubleTap: _handleDoubleTapLike,
+                      child: Image.network(
+                        slide.fullUrl,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+                        loadingBuilder: (context, child, loadingProgress) {
+                          if (loadingProgress == null) return child;
+                          return Container(
+                            alignment: Alignment.center,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: StitchColors.secondaryContainer,
+                              value: loadingProgress.expectedTotalBytes != null
+                                  ? loadingProgress.cumulativeBytesLoaded /
+                                      loadingProgress.expectedTotalBytes!
+                                  : null,
+                            ),
+                          );
+                        },
+                        errorBuilder: (context, error, stackTrace) {
+                          return Container(
+                            color: StitchColors.surfaceContainerLowest,
+                            alignment: Alignment.center,
+                            child: const Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.broken_image_outlined,
+                                  size: 48,
+                                  color: StitchColors.outline,
+                                ),
+                                Gap(8),
+                                Text(
+                                  'Gagal memuat gambar',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: StitchColors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+
+                // Top-Right Badge (Slide Counter or Brand)
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceContainerLowest
+                          .withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    child: hasMultiple
+                        ? Text(
+                            '${safeIndex + 1}/${slides.length}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: StitchColors.onSurface,
+                            ),
+                          )
+                        : const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.auto_awesome,
+                                size: 13,
+                                color: StitchColors.secondaryContainer,
+                              ),
+                              Gap(4),
+                              Text(
+                                'ZIESOCIAL',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.6,
+                                  color: StitchColors.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+
+                // Wide-Screen Prev / Next Arrow Buttons
+                if (hasMultiple && isWideScreen && safeIndex > 0)
+                  Positioned(
+                    left: 10,
+                    child: _buildCarouselArrow(
+                      icon: Icons.chevron_left_rounded,
+                      onTap: () => _slidePageController.previousPage(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                      ),
+                    ),
+                  ),
+                if (hasMultiple &&
+                    isWideScreen &&
+                    safeIndex < slides.length - 1)
+                  Positioned(
+                    right: 10,
+                    child: _buildCarouselArrow(
+                      icon: Icons.chevron_right_rounded,
+                      onTap: () => _slidePageController.nextPage(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                      ),
+                    ),
+                  ),
+
+                // Heart Splash Animation on Double Tap
+                IgnorePointer(
+                  child: AnimatedScale(
+                    scale: _showHeartPop ? 1.0 : 0.4,
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.elasticOut,
+                    child: AnimatedOpacity(
+                      opacity: _showHeartPop ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color:
+                                  StitchColors.pinkGlow.withValues(alpha: 0.6),
+                              blurRadius: 32,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.favorite,
+                          size: 88,
+                          color: StitchColors.pinkGlow,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (hasMultiple) ...[
+          const Gap(10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(
+              slides.length > 8 ? 8 : slides.length,
+              (dotIdx) {
+                final int mappedIdx;
+                if (slides.length <= 8) {
+                  mappedIdx = dotIdx;
+                } else {
+                  final start = (safeIndex - 3).clamp(0, slides.length - 8);
+                  mappedIdx = start + dotIdx;
+                }
+                final isActive = mappedIdx == safeIndex;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                  width: isActive ? 16 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: isActive
+                        ? StitchColors.secondaryContainer
+                        : StitchColors.outlineVariant.withValues(alpha: 0.5),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCarouselArrow({
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.55),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: 36,
+          height: 36,
+          child: Icon(icon, color: Colors.white, size: 22),
+        ),
       ),
     );
   }

@@ -5,11 +5,14 @@ import 'package:ziesocial/core/app_colors.dart';
 import 'package:ziesocial/core/shell_navigation.dart';
 import 'package:ziesocial/model/comment_model.dart';
 import 'package:ziesocial/model/post_model.dart';
+import 'package:ziesocial/model/user_model.dart';
 import 'package:ziesocial/view/login_view.dart';
 import 'package:ziesocial/view/profile_view.dart';
 import 'package:ziesocial/viewmodel/comment_viewmodel.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
+import 'package:ziesocial/widget/mention_suggestion_box.dart';
+import 'package:ziesocial/widget/mention_text.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
 class CommentsModal extends StatefulWidget {
@@ -106,6 +109,19 @@ class _CommentsModalState extends State<CommentsModal> {
     });
   }
 
+  void _showErrorSnackBar(String? message) {
+    if (!mounted || message == null || message.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: StitchColors.error,
+        content: Text(
+          message,
+          style: const TextStyle(color: Colors.white),
+        ),
+      ),
+    );
+  }
+
   Future<void> _handleToggleLike(CommentModel comment) async {
     final currentUser = context.read<LoginViewModel>().user;
     if (currentUser == null) {
@@ -116,33 +132,38 @@ class _CommentsModalState extends State<CommentsModal> {
     final userId = int.tryParse(currentUser.id) ?? 0;
     if (userId <= 0) return;
 
-    await context.read<CommentViewModel>().toggleLike(
-          userId: userId,
-          commentId: comment.id,
-        );
+    final commentVM = context.read<CommentViewModel>();
+    final ok = await commentVM.toggleLike(
+      userId: userId,
+      commentId: comment.id,
+    );
+    if (!ok && mounted) {
+      _showErrorSnackBar(commentVM.errorMessage);
+    }
   }
 
   Future<void> _submitComment() async {
-    final text = _commentController.text.trim();
-    if (text.isEmpty) return;
-
     final currentUser = context.read<LoginViewModel>().user;
     if (currentUser == null) {
       _redirectToLogin('Silakan login untuk menambahkan komentar.');
       return;
     }
 
+    final text = _commentController.text.trim();
+    if (text.isEmpty) return;
+
     final userId = int.tryParse(currentUser.id) ?? 0;
     final parentId = _replyParentId;
     final replyToUserId = _replyToUserId;
 
-    final newCount = await context.read<CommentViewModel>().addComment(
-          userId: userId,
-          postId: widget.post.id,
-          text: text,
-          parentId: parentId,
-          replyToUserId: replyToUserId,
-        );
+    final commentVM = context.read<CommentViewModel>();
+    final newCount = await commentVM.addComment(
+      userId: userId,
+      postId: widget.post.id,
+      text: text,
+      parentId: parentId,
+      replyToUserId: replyToUserId,
+    );
 
     if (newCount != null && mounted) {
       _commentController.clear();
@@ -153,6 +174,8 @@ class _CommentsModalState extends State<CommentsModal> {
             latestCommentText: text,
             latestCommentUser: currentUser.username,
           );
+    } else if (mounted) {
+      _showErrorSnackBar(commentVM.errorMessage);
     }
   }
 
@@ -210,6 +233,8 @@ class _CommentsModalState extends State<CommentsModal> {
               latestCommentText: latest?.text ?? '',
               latestCommentUser: latest?.author?.username ?? '',
             );
+      } else if (mounted) {
+        _showErrorSnackBar(commentVM.errorMessage);
       }
     }
   }
@@ -258,6 +283,8 @@ class _CommentsModalState extends State<CommentsModal> {
                 const Expanded(
                   child: Text(
                     'Komentar',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
@@ -298,9 +325,22 @@ class _CommentsModalState extends State<CommentsModal> {
           ),
           const Divider(height: 1, color: StitchColors.outlineVariant),
           Expanded(
-            child: _buildCommentList(commentVM, currentUserId, postAuthorId),
+            child: _buildCommentList(
+              commentVM,
+              currentUser,
+              currentUserId,
+              postAuthorId,
+            ),
           ),
           const Divider(height: 1, color: StitchColors.outlineVariant),
+          if (currentUserId > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: MentionSuggestionBox(
+                controller: _commentController,
+                currentUserId: currentUserId,
+              ),
+            ),
           if (_replyToUsername != null)
             Container(
               width: double.infinity,
@@ -371,6 +411,12 @@ class _CommentsModalState extends State<CommentsModal> {
                     child: TextField(
                       controller: _commentController,
                       focusNode: _inputFocusNode,
+                      readOnly: currentUser == null,
+                      onTap: currentUser == null
+                          ? () => _redirectToLogin(
+                                'Silakan login untuk menambahkan komentar.',
+                              )
+                          : null,
                       textCapitalization: TextCapitalization.sentences,
                       style: const TextStyle(
                         color: StitchColors.onSurface,
@@ -468,6 +514,7 @@ class _CommentsModalState extends State<CommentsModal> {
 
   Widget _buildCommentList(
     CommentViewModel vm,
+    UserModel? currentUser,
     int currentUserId,
     int postAuthorId,
   ) {
@@ -536,6 +583,7 @@ class _CommentsModalState extends State<CommentsModal> {
             children: [
               _buildCommentRow(
                 comment: parent,
+                currentUser: currentUser,
                 currentUserId: currentUserId,
                 postAuthorId: postAuthorId,
                 isReply: false,
@@ -551,6 +599,7 @@ class _CommentsModalState extends State<CommentsModal> {
                           padding: const EdgeInsets.only(bottom: 8),
                           child: _buildCommentRow(
                             comment: reply,
+                            currentUser: currentUser,
                             currentUserId: currentUserId,
                             postAuthorId: postAuthorId,
                             isReply: true,
@@ -597,12 +646,14 @@ class _CommentsModalState extends State<CommentsModal> {
                                   color: StitchColors.outlineVariant,
                                 ),
                                 const Gap(8),
-                                Text(
-                                  'Lihat $hiddenCount balasan lainnya',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: StitchColors.secondaryContainer,
+                                Flexible(
+                                  child: Text(
+                                    'Lihat $hiddenCount balasan lainnya',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: StitchColors.secondaryContainer,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -656,11 +707,11 @@ class _CommentsModalState extends State<CommentsModal> {
 
   Widget _buildCommentRow({
     required CommentModel comment,
+    required UserModel? currentUser,
     required int currentUserId,
     required int postAuthorId,
     required bool isReply,
   }) {
-    final currentUser = context.watch<LoginViewModel>().user;
     final isMyComment = currentUserId > 0 && comment.userId == currentUserId;
     final authorName = isMyComment && currentUser != null
         ? currentUser.name
@@ -741,26 +792,22 @@ class _CommentsModalState extends State<CommentsModal> {
                 ],
               ),
               const Gap(2),
-              RichText(
-                text: TextSpan(
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: StitchColors.onSurface,
-                    height: 1.35,
-                  ),
-                  children: [
-                    if (isReply &&
+              MentionText(
+                prefixText: (isReply &&
                         comment.replyToUsername != null &&
                         comment.replyToUsername!.isNotEmpty)
-                      TextSpan(
-                        text: '@${comment.replyToUsername} ',
-                        style: const TextStyle(
-                          color: StitchColors.secondary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    TextSpan(text: comment.text),
-                  ],
+                    ? '@${comment.replyToUsername} '
+                    : null,
+                prefixStyle: const TextStyle(
+                  fontSize: 13,
+                  color: StitchColors.secondary,
+                  fontWeight: FontWeight.w600,
+                ),
+                text: comment.text,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: StitchColors.onSurface,
+                  height: 1.35,
                 ),
               ),
               const Gap(4),

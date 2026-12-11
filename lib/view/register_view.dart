@@ -145,7 +145,19 @@ class _RegisterViewState extends State<RegisterView> {
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: StitchColors.onSurface),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            if (Navigator.canPop(context)) {
+              Navigator.pop(context);
+            } else {
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(
+                  settings: const RouteSettings(name: ShellRouteNames.login),
+                  builder: (context) => const LoginView(),
+                ),
+              );
+            }
+          },
         ),
       ),
       body: SafeArea(

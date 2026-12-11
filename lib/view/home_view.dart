@@ -16,13 +16,16 @@ import 'package:ziesocial/view/create_post_view.dart';
 import 'package:ziesocial/view/create_story_view.dart';
 import 'package:ziesocial/view/edit_profile_view.dart';
 import 'package:ziesocial/view/login_view.dart';
+import 'package:ziesocial/view/messages_view.dart';
 import 'package:ziesocial/view/profile_view.dart';
 import 'package:ziesocial/view/story_viewer_view.dart';
+import 'package:ziesocial/viewmodel/dm_viewmodel.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/memory_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
 import 'package:ziesocial/widget/memory_card.dart';
+import 'package:ziesocial/widget/story_reshare_sheet.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
 class HomeView extends StatefulWidget {
@@ -113,9 +116,11 @@ class _HomeViewState extends State<HomeView> {
       context
           .read<MemoryViewModel>()
           .fetchTodayMemories(userId: currentUserId);
+      context.read<DmViewModel>().startUnreadPolling(currentUserId);
       _profileRefreshNotifier.value++;
     } else {
       context.read<MemoryViewModel>().clear();
+      context.read<DmViewModel>().clear();
     }
   }
 
@@ -960,7 +965,7 @@ class _TabShellFrame extends StatelessWidget {
               child: Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxWidth: isDesktop ? 1080 : 660,
+                    maxWidth: isDesktop ? 1000 : 660,
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1015,101 +1020,195 @@ class _TabShellFrame extends StatelessWidget {
                     child: Center(
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxWidth: isDesktop ? 1080 : 660,
+                          maxWidth: isDesktop ? 1000 : 660,
                         ),
                         child: SizedBox(
                           height: 64,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: screenWidth < 380 ? 12 : 20,
+                            ),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                GestureDetector(
-                                  onTap: () {
-                                    onSelectTab(0);
-                                    onRefreshFeed();
-                                  },
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 34,
-                                        height: 34,
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          gradient: StitchColors.fabGradient,
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: StitchColors
-                                                  .secondaryContainer
-                                                  .withValues(alpha: 0.4),
-                                              blurRadius: 12,
+                                Flexible(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      onSelectTab(0);
+                                      onRefreshFeed();
+                                    },
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 34,
+                                          height: 34,
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            gradient: StitchColors.fabGradient,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: StitchColors
+                                                    .secondaryContainer
+                                                    .withValues(alpha: 0.4),
+                                                blurRadius: 12,
+                                              ),
+                                            ],
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: const Text(
+                                            'Z',
+                                            style: TextStyle(
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w900,
+                                              color: Colors.white,
                                             ),
-                                          ],
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: const Text(
-                                          'Z',
-                                          style: TextStyle(
-                                            fontSize: 19,
-                                            fontWeight: FontWeight.w900,
-                                            color: Colors.white,
                                           ),
                                         ),
-                                      ),
-                                      const Gap(10),
-                                      const Text(
-                                        'ZieSocial',
-                                        style: TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w700,
-                                          color: StitchColors.onSurface,
-                                          letterSpacing: -0.3,
-                                        ),
-                                      ),
-                                      if (screenWidth > 380) ...[
                                         const Gap(8),
-                                        Text(
-                                          sectionTitle,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: 0.8,
-                                            color: StitchColors.onSurfaceVariant
-                                                .withValues(alpha: 0.65),
+                                        const Flexible(
+                                          child: Text(
+                                            'ZieSocial',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 16.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: StitchColors.onSurface,
+                                              letterSpacing: -0.3,
+                                            ),
                                           ),
                                         ),
+                                        if (screenWidth > 480) ...[
+                                          const Gap(8),
+                                          Text(
+                                            sectionTitle,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              letterSpacing: 0.8,
+                                              color: StitchColors
+                                                  .onSurfaceVariant
+                                                  .withValues(alpha: 0.65),
+                                            ),
+                                          ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
                                 ),
+                                const Gap(6),
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _buildHeaderIconButton(
-                                      icon: Icons.person_search_outlined,
-                                      tooltip: 'Cari Pengguna & Explore',
-                                      dotColor: StitchColors.secondaryContainer,
-                                      onTap: () => onSelectTab(1),
-                                    ),
-                                    const Gap(6),
-                                    ValueListenableBuilder<
-                                        List<Map<String, dynamic>>>(
-                                      valueListenable: notificationsNotifier,
-                                      builder: (_, notifications, _) {
-                                        return _buildHeaderIconButton(
-                                          icon:
-                                              Icons.notifications_none_rounded,
-                                          tooltip: 'Notifikasi',
-                                          dotColor: notifications.isNotEmpty
-                                              ? StitchColors.primary
-                                              : null,
-                                          onTap: () => onSelectTab(2),
+                                    if (screenWidth >= 440) ...[
+                                      _buildHeaderIconButton(
+                                        icon: Icons.person_search_outlined,
+                                        tooltip: 'Cari Pengguna & Explore',
+                                        dotColor:
+                                            StitchColors.secondaryContainer,
+                                        onTap: () => onSelectTab(1),
+                                      ),
+                                      const Gap(4),
+                                    ],
+                                    Builder(
+                                      builder: (dmCtx) {
+                                        final unread = dmCtx
+                                            .watch<DmViewModel>()
+                                            .totalUnread;
+                                        return Tooltip(
+                                          message: 'Pesan Langsung',
+                                          child: InkWell(
+                                            onTap: () {
+                                              if (user == null) {
+                                                onOpenLogin();
+                                                return;
+                                              }
+                                              Navigator.push(
+                                                dmCtx,
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      const MessagesView(),
+                                                ),
+                                              );
+                                            },
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            child: SizedBox(
+                                              width: 36,
+                                              height: 36,
+                                              child: Stack(
+                                                alignment: Alignment.center,
+                                                children: [
+                                                  const Icon(
+                                                    Icons
+                                                        .chat_bubble_outline_rounded,
+                                                    size: 20,
+                                                    color: StitchColors
+                                                        .onSurfaceVariant,
+                                                  ),
+                                                  if (unread > 0)
+                                                    Positioned(
+                                                      top: 3,
+                                                      right: 2,
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          horizontal: 4.5,
+                                                          vertical: 1,
+                                                        ),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: StitchColors
+                                                              .pinkAccent,
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(
+                                                            999,
+                                                          ),
+                                                        ),
+                                                        child: Text(
+                                                          unread > 99
+                                                              ? '99+'
+                                                              : '$unread',
+                                                          style:
+                                                              const TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 9,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
                                         );
                                       },
                                     ),
-                                    const Gap(10),
+                                    if (screenWidth >= 440) ...[
+                                      const Gap(4),
+                                      ValueListenableBuilder<
+                                          List<Map<String, dynamic>>>(
+                                        valueListenable: notificationsNotifier,
+                                        builder: (_, notifications, _) {
+                                          return _buildHeaderIconButton(
+                                            icon: Icons
+                                                .notifications_none_rounded,
+                                            tooltip: 'Notifikasi',
+                                            dotColor: notifications.isNotEmpty
+                                                ? StitchColors.primary
+                                                : null,
+                                            onTap: () => onSelectTab(2),
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                    const Gap(6),
                                     if (user != null)
                                       GestureDetector(
                                         onTap: onOpenOwnProfile,
@@ -1374,18 +1473,26 @@ class _TabShellFrame extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Kreator ZieSocial',
-                      style: TextStyle(
-                        color: StitchColors.onSurface,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                    const Expanded(
+                      child: Text(
+                        'Kreator ZieSocial',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: StitchColors.onSurface,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
                       ),
                     ),
                     TextButton(
                       onPressed: () => onSelectTab(1),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       child: const Text(
                         'Lihat Semua',
                         style: TextStyle(
@@ -2553,6 +2660,13 @@ class _AlertsTabPage extends StatelessWidget {
                   ApiConstants.getImageUrl(actor['avatar']?.toString());
               final detail = item['detail_text']?.toString() ?? '';
               final date = item['create_date']?.toString() ?? '';
+              final sourceType = item['source_type']?.toString() ?? '';
+              final canReshare = item['can_reshare'] == true;
+              final storyId =
+                  int.tryParse(item['story_id']?.toString() ?? '') ?? 0;
+              final storyMediaUrl = item['story_media_url']?.toString() ?? '';
+              final storyMediaType =
+                  item['story_media_type']?.toString() ?? 'image';
 
               IconData badgeIcon = Icons.favorite;
               Color badgeColor = StitchColors.pinkAccent;
@@ -2565,6 +2679,23 @@ class _AlertsTabPage extends StatelessWidget {
                 badgeIcon = Icons.person_add;
                 badgeColor = StitchColors.secondaryContainer;
                 actionLabel = 'mulai mengikuti Anda';
+              } else if (type == 'mention') {
+                badgeIcon = Icons.alternate_email_rounded;
+                badgeColor = StitchColors.secondary;
+                final sourceLabel = switch (sourceType) {
+                  'post' => 'postingan',
+                  'comment' => 'komentar',
+                  'story' => 'story',
+                  'bio' => 'bio profil',
+                  _ => 'konten',
+                };
+                actionLabel = detail.isNotEmpty && sourceType != 'bio'
+                    ? 'menyebut kamu di $sourceLabel: "$detail"'
+                    : 'menyebut kamu di $sourceLabel';
+              } else if (type == 'story_reshare') {
+                badgeIcon = Icons.repeat_rounded;
+                badgeColor = StitchColors.secondaryContainer;
+                actionLabel = 'membagikan ulang story kamu';
               }
 
               return Container(
@@ -2576,62 +2707,113 @@ class _AlertsTabPage extends StatelessWidget {
                     color: StitchColors.outlineVariant.withValues(alpha: 0.25),
                   ),
                 ),
-                child: ListTile(
-                  onTap: () {
-                    if (actorId > 0) {
-                      onOpenProfile(actorId);
-                    }
-                  },
-                  leading: Stack(
-                    children: [
-                      UserAvatar(
-                        radius: 20,
-                        imageUrl: actorAvatar,
-                        displayName: actorUsername,
-                      ),
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: badgeColor,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(
+                      onTap: () {
+                        if (actorId > 0) {
+                          onOpenProfile(actorId);
+                        }
+                      },
+                      leading: Stack(
+                        children: [
+                          UserAvatar(
+                            radius: 20,
+                            imageUrl: actorAvatar,
+                            displayName: actorUsername,
                           ),
-                          child: Icon(
-                            badgeIcon,
-                            size: 10,
-                            color: Colors.black,
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: badgeColor,
+                              ),
+                              child: Icon(
+                                badgeIcon,
+                                size: 10,
+                                color: Colors.black,
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
-                  title: RichText(
-                    text: TextSpan(
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: StitchColors.onSurface,
-                      ),
-                      children: [
-                        TextSpan(
-                          text: '@$actorUsername ',
+                      title: RichText(
+                        text: TextSpan(
                           style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: StitchColors.primary,
+                            fontSize: 13,
+                            color: StitchColors.onSurface,
+                          ),
+                          children: [
+                            TextSpan(
+                              text: '@$actorUsername ',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: StitchColors.primary,
+                              ),
+                            ),
+                            TextSpan(text: actionLabel),
+                          ],
+                        ),
+                      ),
+                      subtitle: Text(
+                        date,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: StitchColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    if (type == 'mention' &&
+                        sourceType == 'story' &&
+                        canReshare &&
+                        storyId > 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ElevatedButton.icon(
+                            onPressed: () async {
+                              final ok = await StoryReshareSheet.show(
+                                context,
+                                storyId: storyId,
+                                sourceUsername: actorUsername,
+                                mediaUrl: storyMediaUrl,
+                                mediaType: storyMediaType,
+                                initialCaption: detail,
+                              );
+                              if (ok) {
+                                await onRefreshNotifications(currentUserId);
+                              }
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: StitchColors.secondaryContainer,
+                              foregroundColor:
+                                  StitchColors.onSecondaryContainer,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              minimumSize: const Size(0, 36),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.repeat_rounded, size: 16),
+                            label: const Text(
+                              'Tambahkan ke story Anda',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
-                        TextSpan(text: actionLabel),
-                      ],
-                    ),
-                  ),
-                  subtitle: Text(
-                    date,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: StitchColors.onSurfaceVariant,
-                    ),
-                  ),
+                      ),
+                  ],
                 ),
               );
             }),

@@ -3,6 +3,7 @@ import 'package:ziesocial/core/constants.dart';
 import 'package:ziesocial/core/network.dart';
 import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/model/user_model.dart';
+import 'package:ziesocial/viewmodel/create_post_viewmodel.dart';
 
 class PostViewModel extends ChangeNotifier {
   final ApiClient _apiClient;
@@ -12,12 +13,14 @@ class PostViewModel extends ChangeNotifier {
   List<PostModel> _posts = [];
   List<UserModel> _users = [];
   final Set<int> _bookmarkedPostIds = {};
+  final Set<int> _archivedPostIds = {};
   bool _isLoading = false;
   String? _errorMessage;
 
   List<PostModel> get posts => _posts;
   List<UserModel> get users => _users;
   Set<int> get bookmarkedPostIds => _bookmarkedPostIds;
+  Set<int> get archivedPostIds => _archivedPostIds;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   bool get hasPosts => _posts.isNotEmpty;
@@ -97,7 +100,6 @@ class PostViewModel extends ChangeNotifier {
     await fetchPosts(currentUserId: currentUserId);
   }
 
-  // Toggle Like / Unlike (Fitur 5 & 9)
   Future<bool> toggleLike({
     required int userId,
     required int postId,
@@ -109,7 +111,6 @@ class PostViewModel extends ChangeNotifier {
     final bool originalLiked = currentPost.isLiked;
     final int originalCount = currentPost.likeCount;
 
-    // Optimistic UI update
     final bool newLiked = !originalLiked;
     final int newCount =
         newLiked ? (originalCount + 1) : (originalCount - 1).clamp(0, 999999);
@@ -140,7 +141,6 @@ class PostViewModel extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      // Revert optimistic update jika gagal
       _posts[index] = currentPost.copyWith(
         isLiked: originalLiked,
         likeCount: originalCount,
@@ -150,7 +150,6 @@ class PostViewModel extends ChangeNotifier {
     }
   }
 
-  // Toggle Follow / Unfollow dari PostCard atau Feed
   Future<bool?> toggleFollowAuthor({
     required int followerId,
     required int followingId,
@@ -186,7 +185,6 @@ class PostViewModel extends ChangeNotifier {
     }
   }
 
-  // Edit Postingan (Fitur 6)
   Future<bool> updatePost({
     required int userId,
     required int postId,
@@ -240,7 +238,102 @@ class PostViewModel extends ChangeNotifier {
     }
   }
 
-  // Hapus Postingan (Fitur 8)
+  Future<bool> updatePostSlides({
+    required int userId,
+    required int postId,
+    required String caption,
+    required List<int?> orderedExistingOrNullIds,
+    required Map<int, DraftSlideItem> newSlidesByFinalIndex,
+    ValueChanged<String>? onProgress,
+  }) async {
+    _errorMessage = null;
+    try {
+      final total = orderedExistingOrNullIds.length;
+      if (total < 1) {
+        _errorMessage = 'Postingan harus memiliki minimal 1 slide.';
+        notifyListeners();
+        return false;
+      }
+      if (total > ApiConstants.maxPostSlides) {
+        _errorMessage =
+            'Maksimal ${ApiConstants.maxPostSlides} slide per postingan.';
+        notifyListeners();
+        return false;
+      }
+
+      final existingKeepIds = orderedExistingOrNullIds
+          .whereType<int>()
+          .where((id) => id > 0)
+          .toList();
+
+      onProgress?.call('Menyimpan urutan slide...');
+      await _apiClient.post(
+        ApiConstants.updatePost,
+        body: {
+          'post_id': postId,
+          'user_id': userId,
+          'caption': caption,
+          'keep_media_ids': existingKeepIds,
+          'expect_new_slides': newSlidesByFinalIndex.length,
+        },
+      );
+
+      final finalOrderedIds = List<int>.filled(total, 0);
+      for (int i = 0; i < total; i++) {
+        final existingId = orderedExistingOrNullIds[i];
+        if (existingId != null && existingId > 0) {
+          finalOrderedIds[i] = existingId;
+        }
+      }
+
+      int uploadedCount = 0;
+      final totalNew = newSlidesByFinalIndex.length;
+      for (final entry in newSlidesByFinalIndex.entries) {
+        uploadedCount++;
+        onProgress?.call('Mengunggah slide baru $uploadedCount/$totalNew...');
+        final res = await _apiClient.upload(
+          ApiConstants.uploadPostSlide,
+          filePath: entry.value.file.path,
+          fileBytes: entry.value.bytes,
+          fileName: entry.value.fileName,
+          fieldName: 'media',
+          fields: {
+            'post_id': postId.toString(),
+            'user_id': userId.toString(),
+            'position': entry.key.toString(),
+          },
+        );
+        final slideMap = res['slide'] is Map
+            ? Map<String, dynamic>.from(res['slide'])
+            : null;
+        final newSlideId = int.tryParse(slideMap?['id']?.toString() ?? '') ?? 0;
+        finalOrderedIds[entry.key] = newSlideId;
+      }
+
+      if (totalNew > 0) {
+        final cleanIds = finalOrderedIds.where((id) => id > 0).toList();
+        onProgress?.call('Menyelaraskan urutan akhir...');
+        await _apiClient.post(
+          ApiConstants.updatePost,
+          body: {
+            'post_id': postId,
+            'user_id': userId,
+            'caption': caption,
+            'keep_media_ids': cleanIds,
+            'expect_new_slides': 0,
+          },
+        );
+      }
+
+      await fetchPosts(currentUserId: userId);
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<bool> deletePost({
     required int userId,
     required int postId,
@@ -255,6 +348,7 @@ class PostViewModel extends ChangeNotifier {
       );
 
       _posts.removeWhere((p) => p.id == postId);
+      _archivedPostIds.remove(postId);
       notifyListeners();
       return true;
     } catch (e) {
@@ -279,6 +373,7 @@ class PostViewModel extends ChangeNotifier {
       );
 
       _posts.removeWhere((p) => p.id == postId);
+      _archivedPostIds.add(postId);
       notifyListeners();
       return true;
     } catch (e) {
@@ -302,6 +397,7 @@ class PostViewModel extends ChangeNotifier {
         },
       );
 
+      _archivedPostIds.remove(postId);
       await fetchPosts(currentUserId: userId);
       return true;
     } catch (e) {

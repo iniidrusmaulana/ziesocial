@@ -12,6 +12,7 @@ import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/profile_viewmodel.dart';
 import 'package:ziesocial/widget/app_button.dart';
 import 'package:ziesocial/widget/app_text_field.dart';
+import 'package:ziesocial/widget/mention_suggestion_box.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
 class EditProfileView extends StatefulWidget {
@@ -360,6 +361,10 @@ class _EditProfileViewState extends State<EditProfileView> {
                       enabled: !isSaving,
                     ),
                     const Gap(14),
+                    MentionSuggestionBox(
+                      controller: _bioController,
+                      currentUserId: int.tryParse(widget.user.id),
+                    ),
                     AppTextField(
                       controller: _bioController,
                       labelText: 'Bio',

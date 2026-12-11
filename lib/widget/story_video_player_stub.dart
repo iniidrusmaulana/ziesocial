@@ -5,12 +5,18 @@ class StoryVideoPlayer extends StatelessWidget {
   final String videoUrl;
   final bool isPaused;
   final bool muted;
+  final bool loop;
+  final ValueChanged<Duration>? onDurationLoaded;
+  final VoidCallback? onEnded;
 
   const StoryVideoPlayer({
     super.key,
     required this.videoUrl,
     this.isPaused = false,
     this.muted = false,
+    this.loop = true,
+    this.onDurationLoaded,
+    this.onEnded,
   });
 
   @override

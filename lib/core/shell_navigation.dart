@@ -8,6 +8,7 @@ class ShellRouteNames {
   static const String splash = '/splash';
   static const String storyViewer = '/story-viewer';
   static const String storyCreator = '/story-creator';
+  static const String dmChat = '/dm-chat';
 
   static bool isFullscreenRoute(Route<dynamic>? route) {
     final name = route?.settings.name;
@@ -15,7 +16,8 @@ class ShellRouteNames {
         name == register ||
         name == splash ||
         name == storyViewer ||
-        name == storyCreator;
+        name == storyCreator ||
+        name == dmChat;
   }
 }
 

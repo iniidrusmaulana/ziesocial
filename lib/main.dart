@@ -7,6 +7,8 @@ import 'package:ziesocial/view/home_view.dart';
 import 'package:ziesocial/view/login_view.dart';
 import 'package:ziesocial/viewmodel/comment_viewmodel.dart';
 import 'package:ziesocial/viewmodel/create_post_viewmodel.dart';
+import 'package:ziesocial/viewmodel/dm_viewmodel.dart';
+import 'package:ziesocial/viewmodel/highlight_viewmodel.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/memory_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
@@ -69,6 +71,12 @@ void main() {
         ),
         ChangeNotifierProvider(
           create: (_) => MemoryViewModel(apiClient),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => HighlightViewModel(apiClient),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => DmViewModel(apiClient),
         ),
       ],
       child: const MyApp(),

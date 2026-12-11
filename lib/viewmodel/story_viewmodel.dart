@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:ziesocial/core/constants.dart';
 import 'package:ziesocial/core/network.dart';
@@ -107,22 +108,30 @@ class StoryViewModel extends ChangeNotifier {
     Uint8List? fileBytes,
     required String fileName,
     String caption = '',
+    bool allowReshare = true,
+    List<String> mentionedUsernames = const [],
   }) async {
     _isUploading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
+      final fields = <String, String>{
+        'user_id': userId.toString(),
+        'caption': caption.trim(),
+        'allow_reshare': allowReshare ? '1' : '0',
+      };
+      if (mentionedUsernames.isNotEmpty) {
+        fields['mentioned_usernames'] = jsonEncode(mentionedUsernames);
+      }
+
       await _apiClient.upload(
         ApiConstants.createStory,
         filePath: filePath,
         fileBytes: fileBytes,
         fileName: fileName,
         fieldName: 'media',
-        fields: {
-          'user_id': userId.toString(),
-          'caption': caption.trim(),
-        },
+        fields: fields,
       );
 
       await fetchActiveStories(currentUserId: userId);
@@ -133,6 +142,69 @@ class StoryViewModel extends ChangeNotifier {
     } finally {
       _isUploading = false;
       notifyListeners();
+    }
+  }
+
+  Future<bool> reshareStory({
+    required int storyId,
+    required int userId,
+    String? caption,
+  }) async {
+    _isUploading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await _apiClient.post(
+        ApiConstants.reshareStory,
+        body: {
+          'story_id': storyId,
+          'user_id': userId,
+          if (caption != null) 'caption': caption.trim(),
+        },
+      );
+      await fetchActiveStories(currentUserId: userId);
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+      return false;
+    } finally {
+      _isUploading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> toggleStoryReshare({
+    required int storyId,
+    required int userId,
+    required bool allowReshare,
+  }) async {
+    _errorMessage = null;
+    try {
+      await _apiClient.post(
+        ApiConstants.toggleStoryReshare,
+        body: {
+          'story_id': storyId,
+          'user_id': userId,
+          'allow_reshare': allowReshare,
+        },
+      );
+      _storyGroups = _storyGroups.map((g) {
+        final next = g.stories
+            .map(
+              (s) => s.id == storyId
+                  ? s.copyWith(allowReshare: allowReshare)
+                  : s,
+            )
+            .toList();
+        return g.copyWith(stories: next);
+      }).toList();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+      return false;
     }
   }
 
@@ -215,12 +287,14 @@ class StoryViewModel extends ChangeNotifier {
     }
   }
 
-  Future<List<StoryViewerModel>> fetchStoryViewers({
+  Future<StoryViewersPageResult> fetchStoryViewersPage({
     required int storyId,
     required int userId,
+    int page = 1,
+    int limit = 20,
   }) async {
     final response = await _apiClient.get(
-      '${ApiConstants.storyViewers}?story_id=$storyId&user_id=$userId',
+      '${ApiConstants.storyViewers}?story_id=$storyId&user_id=$userId&page=$page&limit=$limit',
     );
     final viewers = (response['data'] is List)
         ? (response['data'] as List)
@@ -231,14 +305,22 @@ class StoryViewModel extends ChangeNotifier {
             .toList()
         : <StoryViewerModel>[];
 
-    final count =
-        int.tryParse(response['view_count']?.toString() ?? '') ?? viewers.length;
+    final total = int.tryParse(
+          (response['total'] ?? response['view_count'])?.toString() ?? '',
+        ) ??
+        viewers.length;
+    final hasMore = response['has_more'] == true;
+
     bool updated = false;
     _storyGroups = _storyGroups.map((group) {
       final nextStories = group.stories.map((s) {
-        if (s.id == storyId && s.viewCount != count) {
-          updated = true;
-          return s.copyWith(viewCount: count);
+        if (s.id == storyId) {
+          final nextRecent =
+              page == 1 ? viewers.take(3).toList() : s.recentViewers;
+          if (s.viewCount != total || page == 1) {
+            updated = true;
+            return s.copyWith(viewCount: total, recentViewers: nextRecent);
+          }
         }
         return s;
       }).toList();
@@ -248,7 +330,24 @@ class StoryViewModel extends ChangeNotifier {
       notifyListeners();
     }
 
-    return viewers;
+    return StoryViewersPageResult(
+      viewers: viewers,
+      total: total,
+      hasMore: hasMore,
+    );
+  }
+
+  Future<List<StoryViewerModel>> fetchStoryViewers({
+    required int storyId,
+    required int userId,
+  }) async {
+    final res = await fetchStoryViewersPage(
+      storyId: storyId,
+      userId: userId,
+      page: 1,
+      limit: 50,
+    );
+    return res.viewers;
   }
 
   Future<List<StoryModel>> fetchArchivedStories({required int userId}) async {
@@ -297,4 +396,16 @@ class StoryViewModel extends ChangeNotifier {
         .toList();
     notifyListeners();
   }
+}
+
+class StoryViewersPageResult {
+  final List<StoryViewerModel> viewers;
+  final int total;
+  final bool hasMore;
+
+  const StoryViewersPageResult({
+    required this.viewers,
+    required this.total,
+    required this.hasMore,
+  });
 }

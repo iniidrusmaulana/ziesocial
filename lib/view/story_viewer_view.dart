@@ -6,6 +6,9 @@ import 'package:ziesocial/model/story_model.dart';
 import 'package:ziesocial/view/profile_view.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
+import 'package:ziesocial/widget/highlight_editor_sheet.dart';
+import 'package:ziesocial/widget/mention_text.dart';
+import 'package:ziesocial/widget/story_reshare_sheet.dart';
 import 'package:ziesocial/widget/story_video_player.dart';
 import 'package:ziesocial/widget/user_avatar.dart';
 
@@ -29,7 +32,8 @@ class StoryViewerView extends StatefulWidget {
 
 class _StoryViewerViewState extends State<StoryViewerView>
     with SingleTickerProviderStateMixin {
-  static const Duration _storyDuration = Duration(seconds: 5);
+  static const Duration _imageStoryDuration = Duration(seconds: 5);
+  static const Duration _defaultVideoStoryDuration = Duration(seconds: 15);
 
   late List<StoryGroupModel> _groups;
   late int _groupIndex;
@@ -63,7 +67,7 @@ class _StoryViewerViewState extends State<StoryViewerView>
 
     _progressController = AnimationController(
       vsync: this,
-      duration: _storyDuration,
+      duration: _imageStoryDuration,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && mounted) {
           _nextStory();
@@ -88,6 +92,9 @@ class _StoryViewerViewState extends State<StoryViewerView>
   void _startCurrentStory() {
     if (!mounted || _groups.isEmpty) return;
     _progressController.stop();
+    _progressController.duration = _currentStory.isVideo
+        ? _defaultVideoStoryDuration
+        : _imageStoryDuration;
     _progressController.value = 0.0;
     if (!_isPaused) {
       _progressController.forward();
@@ -100,6 +107,18 @@ class _StoryViewerViewState extends State<StoryViewerView>
             storyId: _currentStory.id,
             viewerId: viewerId,
           );
+    }
+  }
+
+  void _syncVideoDuration(Duration duration) {
+    if (!mounted || !_currentStory.isVideo) return;
+    final clampedMs = duration.inMilliseconds.clamp(1000, 60000);
+    final newDuration = Duration(milliseconds: clampedMs);
+    if (_progressController.duration == newDuration) return;
+    final currentProgress = _progressController.value;
+    _progressController.duration = newDuration;
+    if (!_isPaused && currentProgress < 1.0) {
+      _progressController.forward(from: currentProgress);
     }
   }
 
@@ -352,8 +371,113 @@ class _StoryViewerViewState extends State<StoryViewerView>
     _startCurrentStory();
   }
 
+  Future<void> _handleToggleReshare(bool newValue) async {
+    final user = context.read<LoginViewModel>().user;
+    final currentUserId = user != null ? int.tryParse(user.id) ?? 0 : 0;
+    if (currentUserId <= 0 || _isActionBusy) return;
+
+    final storyVM = context.read<StoryViewModel>();
+    final ok = await storyVM.toggleStoryReshare(
+      storyId: _currentStory.id,
+      userId: currentUserId,
+      allowReshare: newValue,
+    );
+    if (!mounted) return;
+    if (ok) {
+      final stories = List<StoryModel>.from(_currentGroup.stories);
+      stories[_storyIndex] = _currentStory.copyWith(allowReshare: newValue);
+      setState(() {
+        _groups[_groupIndex] = _currentGroup.copyWith(stories: stories);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: StitchColors.surfaceContainerHigh,
+          content: Text(
+            newValue
+                ? 'Bagikan ulang oleh orang yang disebut diaktifkan.'
+                : 'Bagikan ulang oleh orang yang disebut dinonaktifkan.',
+            style: const TextStyle(color: StitchColors.onSurface),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleReshareCurrentStory() async {
+    final story = _currentStory;
+    final group = _currentGroup;
+    if (!story.canReshare || _isActionBusy) return;
+    _pause();
+    final ok = await StoryReshareSheet.show(
+      context,
+      storyId: story.id,
+      sourceUsername: group.user.username,
+      mediaUrl: story.mediaUrl,
+      mediaType: story.mediaType,
+      initialCaption: story.caption,
+    );
+    if (!mounted) return;
+    if (ok) {
+      final stories = List<StoryModel>.from(_currentGroup.stories);
+      stories[_storyIndex] = story.copyWith(canReshare: false);
+      setState(() {
+        _groups[_groupIndex] = _currentGroup.copyWith(stories: stories);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: StitchColors.surfaceContainerHigh,
+          content: Text(
+            'Story berhasil ditambahkan ke Story Anda!',
+            style: TextStyle(color: StitchColors.onSurface),
+          ),
+        ),
+      );
+    }
+    if (!_isActionBusy) _resume();
+  }
+
+  Future<void> _openUsernameProfile(String username) async {
+    if (username.isEmpty || _isActionBusy) return;
+    _pause();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProfileView(username: username),
+      ),
+    );
+    if (mounted && !_isActionBusy) {
+      _resume();
+    }
+  }
+
+  Future<void> _handleAddToHighlight() async {
+    final user = context.read<LoginViewModel>().user;
+    final currentUserId = user != null ? int.tryParse(user.id) ?? 0 : 0;
+    if (currentUserId <= 0 || _isActionBusy) return;
+    _pause();
+    final ok = await HighlightEditorSheet.showAddStoryPicker(
+      context,
+      userId: currentUserId,
+      story: _currentStory,
+    );
+    if (!mounted) return;
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: StitchColors.surfaceContainerHigh,
+          content: Text(
+            'Story berhasil ditambahkan ke Sorotan!',
+            style: TextStyle(color: StitchColors.onSurface),
+          ),
+        ),
+      );
+    }
+    if (!_isActionBusy) _resume();
+  }
+
   void _openStoryOptionsMenu() {
     _pause();
+    final allowReshareNow = _currentStory.allowReshare;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: StitchColors.surfaceContainer,
@@ -375,6 +499,43 @@ class _StoryViewerViewState extends State<StoryViewerView>
                     color: StitchColors.outlineVariant,
                     borderRadius: BorderRadius.circular(2),
                   ),
+                ),
+                SwitchListTile(
+                  secondary: const Icon(
+                    Icons.repeat_rounded,
+                    color: StitchColors.secondary,
+                  ),
+                  activeThumbColor: StitchColors.secondaryContainer,
+                  title: const Text(
+                    'Izinkan dibagikan ulang',
+                    style: TextStyle(color: StitchColors.onSurface),
+                  ),
+                  subtitle: const Text(
+                    'Orang yang disebut bisa menambahkan ke story mereka',
+                    style: TextStyle(
+                      color: StitchColors.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
+                  value: allowReshareNow,
+                  onChanged: (val) {
+                    Navigator.pop(ctx);
+                    _handleToggleReshare(val);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(
+                    Icons.auto_awesome_outlined,
+                    color: StitchColors.primary,
+                  ),
+                  title: const Text(
+                    'Tambahkan ke Sorotan',
+                    style: TextStyle(color: StitchColors.onSurface),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _handleAddToHighlight();
+                  },
                 ),
                 ListTile(
                   leading: const Icon(
@@ -419,7 +580,56 @@ class _StoryViewerViewState extends State<StoryViewerView>
     });
   }
 
-  Future<void> _openStoryViewersSheet() async {
+  String _formatViewerRelativeTime(String dateStr) {
+    final parsed = DateTime.tryParse(dateStr);
+    if (parsed == null) return dateStr;
+    final diff = DateTime.now().difference(parsed);
+    if (diff.inMinutes < 1) return 'Baru saja';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} menit lalu';
+    if (diff.inHours < 24) return '${diff.inHours} jam lalu';
+    return '${diff.inDays} hari lalu';
+  }
+
+  Widget _buildStackedViewerAvatars(List<StoryViewerModel> viewers) {
+    final shown = viewers.take(3).toList();
+    if (shown.isEmpty) {
+      return const Icon(
+        Icons.visibility_outlined,
+        size: 17,
+        color: StitchColors.secondaryContainer,
+      );
+    }
+    final width = 24.0 + (shown.length - 1) * 14.0;
+    return SizedBox(
+      width: width,
+      height: 24,
+      child: Stack(
+        children: [
+          for (int i = 0; i < shown.length; i++)
+            Positioned(
+              left: i * 14.0,
+              child: Container(
+                padding: const EdgeInsets.all(1.5),
+                decoration: const BoxDecoration(
+                  color: Colors.black,
+                  shape: BoxShape.circle,
+                ),
+                child: UserAvatar(
+                  radius: 10.5,
+                  imageUrl: shown[i].fullAvatarUrl,
+                  displayName: shown[i].name.isNotEmpty
+                      ? shown[i].name
+                      : shown[i].username,
+                  fontSize: 9,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openStoryViewersPanel({bool asDialog = false}) async {
     final user = context.read<LoginViewModel>().user;
     final currentUserId = user != null ? int.tryParse(user.id) ?? 0 : 0;
     final story = _currentStory;
@@ -429,140 +639,175 @@ class _StoryViewerViewState extends State<StoryViewerView>
 
     _pause();
     final storyVM = context.read<StoryViewModel>();
-    Future<List<StoryViewerModel>> viewersFuture = storyVM.fetchStoryViewers(
-      storyId: story.id,
-      userId: currentUserId,
-    );
 
-    final selectedProfileId = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (sheetCtx, setSheetState) {
-            return Container(
-              height: MediaQuery.of(sheetCtx).size.height * 0.58,
-              decoration: const BoxDecoration(
-                color: StitchColors.surfaceContainer,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    List<StoryViewerModel> loadedViewers = [];
+    int totalCount = story.viewCount;
+    int currentPage = 0;
+    bool hasMore = false;
+    bool isLoading = true;
+    bool isLoadingMore = false;
+    String? loadError;
+    bool didInit = false;
+
+    void syncViewerMeta(int total, List<StoryViewerModel> firstPage) {
+      if (!mounted) return;
+      final stories = List<StoryModel>.from(_currentGroup.stories);
+      if (_storyIndex < stories.length && stories[_storyIndex].id == story.id) {
+        stories[_storyIndex] = stories[_storyIndex].copyWith(
+          viewCount: total,
+          recentViewers: firstPage.take(3).toList(),
+        );
+        setState(() {
+          _groups[_groupIndex] = _currentGroup.copyWith(stories: stories);
+        });
+      }
+    }
+
+    Widget buildViewerBody(
+      BuildContext panelCtx,
+      StateSetter setPanelState, {
+      required bool isDesktopDialog,
+    }) {
+      Future<void> fetchPage(int page) async {
+        try {
+          if (page == 1) {
+            setPanelState(() {
+              isLoading = true;
+              loadError = null;
+            });
+          } else {
+            setPanelState(() {
+              isLoadingMore = true;
+            });
+          }
+
+          final res = await storyVM.fetchStoryViewersPage(
+            storyId: story.id,
+            userId: currentUserId,
+            page: page,
+            limit: 20,
+          );
+          if (!panelCtx.mounted) return;
+
+          setPanelState(() {
+            if (page == 1) {
+              loadedViewers = List<StoryViewerModel>.from(res.viewers);
+            } else {
+              final existingIds = loadedViewers.map((e) => e.viewerId).toSet();
+              for (final v in res.viewers) {
+                if (!existingIds.contains(v.viewerId)) {
+                  loadedViewers.add(v);
+                }
+              }
+            }
+            totalCount = res.total;
+            currentPage = page;
+            hasMore = res.hasMore;
+            isLoading = false;
+            isLoadingMore = false;
+          });
+          if (page == 1) {
+            syncViewerMeta(res.total, loadedViewers);
+          }
+        } catch (e) {
+          if (!panelCtx.mounted) return;
+          setPanelState(() {
+            loadError = e.toString().replaceFirst('Exception: ', '');
+            isLoading = false;
+            isLoadingMore = false;
+          });
+        }
+      }
+
+      if (!didInit) {
+        didInit = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => fetchPage(1));
+      }
+
+      return Column(
+        children: [
+          if (!isDesktopDialog)
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: StitchColors.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
               ),
-              child: Column(
-                children: [
-                  Container(
-                    margin: const EdgeInsets.symmetric(vertical: 10),
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: StitchColors.outlineVariant,
-                      borderRadius: BorderRadius.circular(2),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              isDesktopDialog ? 14 : 4,
+              12,
+              8,
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.visibility_outlined,
+                  size: 20,
+                  color: StitchColors.secondaryContainer,
+                ),
+                const Gap(8),
+                Expanded(
+                  child: Text(
+                    'Dilihat oleh $totalCount',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: StitchColors.onSurface,
                     ),
                   ),
-                  Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.visibility_outlined,
-                          size: 20,
-                          color: StitchColors.secondaryContainer,
-                        ),
-                        const Gap(8),
-                        const Expanded(
-                          child: Text(
-                            'Penonton Story',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: StitchColors.onSurface,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            color: StitchColors.onSurfaceVariant,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
+                ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    color: StitchColors.onSurfaceVariant,
                   ),
-                  const Divider(height: 1, color: StitchColors.outlineVariant),
-                  Expanded(
-                    child: FutureBuilder<List<StoryViewerModel>>(
-                      future: viewersFuture,
-                      builder: (_, snapshot) {
-                        if (snapshot.connectionState ==
-                            ConnectionState.waiting) {
-                          return const Center(
-                            child: CircularProgressIndicator(
-                              color: StitchColors.secondaryContainer,
-                            ),
-                          );
-                        }
-
-                        if (snapshot.hasError) {
-                          final err = snapshot.error
-                              .toString()
-                              .replaceFirst('Exception: ', '');
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    err,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: StitchColors.error,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  const Gap(12),
-                                  ElevatedButton(
-                                    onPressed: () {
-                                      setSheetState(() {
-                                        viewersFuture =
-                                            storyVM.fetchStoryViewers(
-                                          storyId: story.id,
-                                          userId: currentUserId,
-                                        );
-                                      });
-                                    },
-                                    child: const Text('Coba Lagi'),
-                                  ),
-                                ],
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.pop(panelCtx),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: StitchColors.outlineVariant),
+          Expanded(
+            child: isLoading
+                ? const Center(
+                    child: CircularProgressIndicator(
+                      color: StitchColors.secondaryContainer,
+                    ),
+                  )
+                : (loadError != null && loadedViewers.isEmpty)
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                loadError!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: StitchColors.error,
+                                  fontSize: 13,
+                                ),
                               ),
-                            ),
-                          );
-                        }
-
-                        final viewers = snapshot.data ?? const [];
-                        if (viewers.length != _currentStory.viewCount &&
-                            mounted) {
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (!mounted) return;
-                            final stories =
-                                List<StoryModel>.from(_currentGroup.stories);
-                            if (_storyIndex < stories.length &&
-                                stories[_storyIndex].id == story.id) {
-                              stories[_storyIndex] = stories[_storyIndex]
-                                  .copyWith(viewCount: viewers.length);
-                              setState(() {
-                                _groups[_groupIndex] = _currentGroup.copyWith(
-                                  stories: stories,
-                                );
-                              });
-                            }
-                          });
-                        }
-
-                        if (viewers.isEmpty) {
-                          return const Center(
+                              const Gap(12),
+                              ElevatedButton(
+                                onPressed: () => fetchPage(1),
+                                child: const Text('Coba Lagi'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : loadedViewers.isEmpty
+                        ? const Center(
                             child: Padding(
                               padding: EdgeInsets.all(24),
                               child: Column(
@@ -575,7 +820,7 @@ class _StoryViewerViewState extends State<StoryViewerView>
                                   ),
                                   Gap(10),
                                   Text(
-                                    'Belum ada penonton',
+                                    'Belum ada yang melihat',
                                     style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
@@ -594,74 +839,151 @@ class _StoryViewerViewState extends State<StoryViewerView>
                                 ],
                               ),
                             ),
-                          );
-                        }
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            itemCount:
+                                loadedViewers.length + (hasMore ? 1 : 0),
+                            separatorBuilder: (_, _) => const Divider(
+                              height: 1,
+                              color: StitchColors.outlineVariant,
+                            ),
+                            itemBuilder: (_, idx) {
+                              if (idx >= loadedViewers.length) {
+                                return Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 10),
+                                  child: Center(
+                                    child: isLoadingMore
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: StitchColors
+                                                  .secondaryContainer,
+                                            ),
+                                          )
+                                        : TextButton(
+                                            onPressed: () =>
+                                                fetchPage(currentPage + 1),
+                                            child: const Text(
+                                              'Muat lebih banyak',
+                                              style: TextStyle(
+                                                color: StitchColors
+                                                    .secondaryContainer,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                );
+                              }
 
-                        return ListView.separated(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
+                              final viewer = loadedViewers[idx];
+                              return ListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                onTap: () =>
+                                    Navigator.pop(panelCtx, viewer.viewerId),
+                                leading: UserAvatar(
+                                  radius: 20,
+                                  imageUrl: viewer.fullAvatarUrl,
+                                  displayName: viewer.name,
+                                  fontSize: 13,
+                                ),
+                                title: Text(
+                                  viewer.name.isNotEmpty
+                                      ? viewer.name
+                                      : '@${viewer.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: StitchColors.onSurface,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '@${viewer.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: StitchColors.secondary,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                trailing: Text(
+                                  _formatViewerRelativeTime(viewer.viewedAt),
+                                  style: const TextStyle(
+                                    color: StitchColors.onSurfaceVariant,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              );
+                            },
                           ),
-                          itemCount: viewers.length,
-                          separatorBuilder: (_, _) => const Divider(
-                            height: 1,
-                            color: StitchColors.outlineVariant,
-                          ),
-                          itemBuilder: (_, idx) {
-                            final viewer = viewers[idx];
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              onTap: () => Navigator.pop(ctx, viewer.viewerId),
-                              leading: UserAvatar(
-                                radius: 20,
-                                imageUrl: viewer.fullAvatarUrl,
-                                displayName: viewer.name,
-                                fontSize: 13,
-                              ),
-                              title: Text(
-                                viewer.name.isNotEmpty
-                                    ? viewer.name
-                                    : '@${viewer.username}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: StitchColors.onSurface,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '@${viewer.username}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: StitchColors.secondary,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              trailing: Text(
-                                _formatRelativeTime(viewer.viewedAt),
-                                style: const TextStyle(
-                                  color: StitchColors.onSurfaceVariant,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
+          ),
+        ],
+      );
+    }
+
+    int? selectedProfileId;
+    if (asDialog) {
+      selectedProfileId = await showDialog<int>(
+        context: context,
+        builder: (dialogCtx) {
+          return Dialog(
+            backgroundColor: StitchColors.surfaceContainer,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: 440,
+                maxHeight: 540,
               ),
-            );
-          },
-        );
-      },
-    );
+              child: StatefulBuilder(
+                builder: (panelCtx, setPanelState) => buildViewerBody(
+                  panelCtx,
+                  setPanelState,
+                  isDesktopDialog: true,
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    } else {
+      selectedProfileId = await showModalBottomSheet<int>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (panelCtx, setPanelState) {
+              return Container(
+                height: MediaQuery.of(panelCtx).size.height * 0.62,
+                decoration: const BoxDecoration(
+                  color: StitchColors.surfaceContainer,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                child: buildViewerBody(
+                  panelCtx,
+                  setPanelState,
+                  isDesktopDialog: false,
+                ),
+              );
+            },
+          );
+        },
+      );
+    }
 
     if (!mounted) return;
     if (selectedProfileId != null && selectedProfileId > 0) {
@@ -707,6 +1029,7 @@ class _StoryViewerViewState extends State<StoryViewerView>
     final group = _currentGroup;
     final story = _currentStory;
     final isOwner = currentUserId > 0 && currentUserId == story.userId;
+    final isDesktop = MediaQuery.of(context).size.width >= 600;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -725,7 +1048,7 @@ class _StoryViewerViewState extends State<StoryViewerView>
           } else {
             setState(() => _dragOffsetY = 0.0);
             if (isOwner && velocity < -400) {
-              _openStoryViewersSheet();
+              _openStoryViewersPanel(asDialog: isDesktop);
             }
           }
         },
@@ -735,9 +1058,12 @@ class _StoryViewerViewState extends State<StoryViewerView>
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 500),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Stack(
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Stack(
                     fit: StackFit.expand,
                     children: [
                       // Media Layer
@@ -747,6 +1073,13 @@ class _StoryViewerViewState extends State<StoryViewerView>
                             ? StoryVideoPlayer(
                                 videoUrl: story.fullMediaUrl,
                                 isPaused: _isPaused,
+                                loop: false,
+                                onDurationLoaded: _syncVideoDuration,
+                                onEnded: () {
+                                  if (mounted && !_isPaused && !_isActionBusy) {
+                                    _nextStory();
+                                  }
+                                },
                               )
                             : Image.network(
                                 story.fullMediaUrl,
@@ -945,6 +1278,93 @@ class _StoryViewerViewState extends State<StoryViewerView>
                                 ),
                               ],
                             ),
+                            if (story.sourceUser != null)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: GestureDetector(
+                                    onTap: () => _openAuthorProfile(
+                                      story.sourceUser!.id,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.65),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.22),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.repeat_rounded,
+                                            size: 13,
+                                            color: StitchColors.secondary,
+                                          ),
+                                          const Gap(5),
+                                          Text(
+                                            'Dari @${story.sourceUser!.username}',
+                                            style: const TextStyle(
+                                              color: StitchColors.secondary,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (story.mentionedUsers.isNotEmpty)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: story.mentionedUsers.map((m) {
+                                      return GestureDetector(
+                                        onTap: () => _openAuthorProfile(m.id),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.65),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: StitchColors.secondary
+                                                  .withValues(alpha: 0.75),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '@${m.username}',
+                                            style: const TextStyle(
+                                              color: StitchColors.secondary,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -955,8 +1375,10 @@ class _StoryViewerViewState extends State<StoryViewerView>
                           left: 16,
                           right: 16,
                           bottom: widget.isArchivePreview
-                              ? (isOwner ? 156 : 104)
-                              : (isOwner ? 74 : 24),
+                              ? (isOwner && !isDesktop ? 164 : 112)
+                              : (isOwner && !isDesktop
+                                  ? 86
+                                  : (story.canReshare ? 76 : 24)),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 16,
@@ -966,9 +1388,10 @@ class _StoryViewerViewState extends State<StoryViewerView>
                               color: Colors.black.withValues(alpha: 0.58),
                               borderRadius: BorderRadius.circular(16),
                             ),
-                            child: Text(
-                              story.caption,
+                            child: MentionText(
+                              text: story.caption,
                               textAlign: TextAlign.center,
+                              onMentionTap: _openUsernameProfile,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 14,
@@ -978,13 +1401,40 @@ class _StoryViewerViewState extends State<StoryViewerView>
                           ),
                         ),
 
-                      // Story Viewers Button (Owner Only)
-                      if (isOwner)
+                      // Reshare Button for Mentioned User
+                      if (!isOwner && story.canReshare && !widget.isArchivePreview)
+                        Positioned(
+                          left: 16,
+                          right: 16,
+                          bottom: 18,
+                          child: ElevatedButton.icon(
+                            onPressed: _handleReshareCurrentStory,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: StitchColors.secondaryContainer,
+                              foregroundColor:
+                                  StitchColors.onSecondaryContainer,
+                              minimumSize: const Size.fromHeight(46),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.repeat_rounded, size: 18),
+                            label: const Text(
+                              'Tambahkan ke story Anda',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+
+                      // Story Viewers Bar on Mobile (<600px) - Owner Only
+                      if (isOwner && !isDesktop)
                         Positioned(
                           left: 14,
-                          bottom: widget.isArchivePreview ? 114 : 18,
+                          right: 14,
+                          bottom: widget.isArchivePreview ? 114 : 14,
                           child: GestureDetector(
-                            onTap: _openStoryViewersSheet,
+                            onTap: () =>
+                                _openStoryViewersPanel(asDialog: false),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
@@ -992,35 +1442,52 @@ class _StoryViewerViewState extends State<StoryViewerView>
                               ),
                               decoration: BoxDecoration(
                                 color: Colors.black.withValues(alpha: 0.68),
-                                borderRadius: BorderRadius.circular(999),
+                                borderRadius: BorderRadius.circular(18),
                                 border: Border.all(
                                   color: Colors.white.withValues(alpha: 0.18),
                                 ),
                               ),
                               child: Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
-                                    Icons.visibility_outlined,
-                                    size: 17,
-                                    color: StitchColors.secondaryContainer,
+                                  _buildStackedViewerAvatars(
+                                    story.recentViewers,
                                   ),
-                                  const Gap(7),
-                                  Text(
-                                    story.viewCount > 0
-                                        ? 'Dilihat oleh ${story.viewCount}'
-                                        : 'Belum ada penonton',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
+                                  const Gap(10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          story.viewCount > 0
+                                              ? 'Dilihat oleh ${story.viewCount}'
+                                              : 'Belum ada yang melihat',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Geser ke atas untuk melihat aktivitas',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.72),
+                                            fontSize: 10.5,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  const Gap(4),
                                   Icon(
                                     Icons.keyboard_arrow_up_rounded,
-                                    size: 16,
-                                    color: Colors.white.withValues(alpha: 0.8),
+                                    size: 18,
+                                    color: Colors.white.withValues(alpha: 0.85),
                                   ),
                                 ],
                               ),
@@ -1160,6 +1627,54 @@ class _StoryViewerViewState extends State<StoryViewerView>
                         ),
                     ],
                   ),
+                ),
+              ),
+                    if (isOwner && isDesktop)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 8),
+                        child: InkWell(
+                          onTap: () => _openStoryViewersPanel(asDialog: true),
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: StitchColors.surfaceContainer
+                                  .withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.18),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildStackedViewerAvatars(story.recentViewers),
+                                const Gap(10),
+                                Text(
+                                  story.viewCount > 0
+                                      ? 'Dilihat oleh ${story.viewCount}'
+                                      : 'Belum ada yang melihat',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const Gap(6),
+                                Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 15,
+                                  color: Colors.white.withValues(alpha: 0.78),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),

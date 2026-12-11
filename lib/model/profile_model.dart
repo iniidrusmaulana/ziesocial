@@ -1,3 +1,4 @@
+import 'package:ziesocial/model/highlight_model.dart';
 import 'package:ziesocial/model/post_model.dart';
 import 'package:ziesocial/model/user_model.dart';
 
@@ -9,6 +10,7 @@ class ProfileModel {
   final bool isFollowing;
   final bool hasActiveStory;
   final bool hasUnseenStory;
+  final List<HighlightModel> highlights;
   final List<PostModel> posts;
 
   ProfileModel({
@@ -19,11 +21,13 @@ class ProfileModel {
     required this.isFollowing,
     this.hasActiveStory = false,
     this.hasUnseenStory = false,
+    this.highlights = const [],
     required this.posts,
   });
 
   factory ProfileModel.fromJson(Map<String, dynamic> json) {
     final rawPosts = json['posts'] as List? ?? [];
+    final rawHighlights = json['highlights'] as List? ?? [];
     return ProfileModel(
       user: UserModel.fromJson(Map<String, dynamic>.from(json['user'] ?? {})),
       followersCount:
@@ -36,6 +40,9 @@ class ProfileModel {
           json['has_active_story'] == true || json['has_active_story'] == 1,
       hasUnseenStory:
           json['has_unseen_story'] == true || json['has_unseen_story'] == 1,
+      highlights: rawHighlights
+          .map((h) => HighlightModel.fromJson(Map<String, dynamic>.from(h)))
+          .toList(),
       posts: rawPosts
           .map((item) => PostModel.fromJson(Map<String, dynamic>.from(item)))
           .toList(),
@@ -50,6 +57,7 @@ class ProfileModel {
     bool? isFollowing,
     bool? hasActiveStory,
     bool? hasUnseenStory,
+    List<HighlightModel>? highlights,
     List<PostModel>? posts,
   }) {
     return ProfileModel(
@@ -60,6 +68,7 @@ class ProfileModel {
       isFollowing: isFollowing ?? this.isFollowing,
       hasActiveStory: hasActiveStory ?? this.hasActiveStory,
       hasUnseenStory: hasUnseenStory ?? this.hasUnseenStory,
+      highlights: highlights ?? this.highlights,
       posts: posts ?? this.posts,
     );
   }

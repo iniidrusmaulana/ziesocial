@@ -8,6 +8,7 @@ import 'package:ziesocial/core/app_colors.dart';
 import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
 import 'package:ziesocial/widget/app_button.dart';
+import 'package:ziesocial/widget/mention_suggestion_box.dart';
 import 'package:ziesocial/widget/story_video_player.dart';
 
 class CreateStoryView extends StatefulWidget {
@@ -18,12 +19,20 @@ class CreateStoryView extends StatefulWidget {
 }
 
 class _CreateStoryViewState extends State<CreateStoryView> {
+  static const int _maxPhotoBytes = 10 * 1024 * 1024;
+  static const int _maxVideoBytes = 50 * 1024 * 1024;
+  static const int _maxVideoSeconds = 30;
+
   final TextEditingController _captionController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
 
   XFile? _selectedFile;
   Uint8List? _selectedBytes;
   bool _isVideo = false;
+  Duration? _videoDuration;
+  bool _isVideoTooLong = false;
+  bool _allowReshare = true;
+  final List<String> _mentionStickers = [];
 
   @override
   void dispose() {
@@ -56,8 +65,8 @@ class _CreateStoryViewState extends State<CreateStoryView> {
     if (image == null) return;
 
     final fileSize = await image.length();
-    if (fileSize > 15 * 1024 * 1024) {
-      _showMessage('Ukuran foto story maksimal 15MB.', isError: true);
+    if (fileSize > _maxPhotoBytes) {
+      _showMessage('Ukuran foto story maksimal 10MB.', isError: true);
       return;
     }
 
@@ -80,19 +89,21 @@ class _CreateStoryViewState extends State<CreateStoryView> {
       _selectedFile = image;
       _selectedBytes = bytes;
       _isVideo = false;
+      _videoDuration = null;
+      _isVideoTooLong = false;
     });
   }
 
   Future<void> _pickVideo() async {
     final video = await _picker.pickVideo(
       source: ImageSource.gallery,
-      maxDuration: const Duration(seconds: 60),
+      maxDuration: const Duration(seconds: _maxVideoSeconds),
     );
     if (video == null) return;
 
     final fileSize = await video.length();
-    if (fileSize > 30 * 1024 * 1024) {
-      _showMessage('Ukuran video story maksimal 30MB.', isError: true);
+    if (fileSize > _maxVideoBytes) {
+      _showMessage('Ukuran video story maksimal 50MB.', isError: true);
       return;
     }
 
@@ -114,12 +125,22 @@ class _CreateStoryViewState extends State<CreateStoryView> {
       _selectedFile = video;
       _selectedBytes = bytes;
       _isVideo = true;
+      _videoDuration = null;
+      _isVideoTooLong = false;
     });
   }
 
   Future<void> _shareStory() async {
     if (_selectedFile == null || _selectedBytes == null) {
       _showMessage('Silakan pilih foto atau video terlebih dahulu.');
+      return;
+    }
+
+    if (_isVideo && _isVideoTooLong) {
+      _showMessage(
+        'Durasi video story maksimal $_maxVideoSeconds detik. Pilih video yang lebih pendek.',
+        isError: true,
+      );
       return;
     }
 
@@ -144,6 +165,8 @@ class _CreateStoryViewState extends State<CreateStoryView> {
       fileBytes: _selectedBytes,
       fileName: fileName,
       caption: _captionController.text.trim(),
+      allowReshare: _allowReshare,
+      mentionedUsernames: _mentionStickers,
     );
 
     if (!mounted) return;
@@ -159,9 +182,28 @@ class _CreateStoryViewState extends State<CreateStoryView> {
     }
   }
 
+  Future<void> _pickMentionSticker() async {
+    final user = context.read<LoginViewModel>().user;
+    final uid = user != null ? int.tryParse(user.id) : null;
+    final picked = await MentionSuggestionBox.showUserPicker(
+      context,
+      currentUserId: uid,
+      title: 'Sebut di Story',
+    );
+    if (picked == null || !mounted) return;
+    if (!_mentionStickers.contains(picked.username)) {
+      setState(() {
+        _mentionStickers.add(picked.username);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isUploading = context.watch<StoryViewModel>().isUploading;
+    final currentUser = context.watch<LoginViewModel>().user;
+    final currentUserId =
+        currentUser != null ? int.tryParse(currentUser.id) : null;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -259,7 +301,76 @@ class _CreateStoryViewState extends State<CreateStoryView> {
                       ),
                     ],
                   ),
-                  const Gap(14),
+                  const Gap(10),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: isUploading ? null : _pickMentionSticker,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: StitchColors.secondary,
+                          side: BorderSide(
+                            color: StitchColors.secondary.withValues(alpha: 0.5),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.alternate_email_rounded, size: 17),
+                        label: const Text(
+                          'Sebut',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const Gap(10),
+                      Expanded(
+                        child: _mentionStickers.isEmpty
+                            ? const Text(
+                                'Tambahkan stiker @username di story',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: StitchColors.onSurfaceVariant,
+                                ),
+                              )
+                            : Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: _mentionStickers.map((uname) {
+                                  return InputChip(
+                                    label: Text(
+                                      '@$uname',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: StitchColors.secondary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    backgroundColor:
+                                        StitchColors.surfaceContainerHigh,
+                                    deleteIconColor:
+                                        StitchColors.onSurfaceVariant,
+                                    onDeleted: isUploading
+                                        ? null
+                                        : () => setState(
+                                              () => _mentionStickers
+                                                  .remove(uname),
+                                            ),
+                                  );
+                                }).toList(),
+                              ),
+                      ),
+                    ],
+                  ),
+                  const Gap(12),
+                  MentionSuggestionBox(
+                    controller: _captionController,
+                    currentUserId: currentUserId,
+                  ),
                   TextField(
                     controller: _captionController,
                     maxLength: 150,
@@ -299,12 +410,79 @@ class _CreateStoryViewState extends State<CreateStoryView> {
                       ),
                     ),
                   ),
+                  if (_isVideo && _isVideoTooLong) ...[
+                    const Gap(12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: StitchColors.errorContainer,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.warning_amber_rounded,
+                            color: StitchColors.error,
+                            size: 18,
+                          ),
+                          const Gap(8),
+                          Expanded(
+                            child: Text(
+                              'Durasi video (${_videoDuration?.inSeconds ?? 0} detik) melebihi batas maksimal $_maxVideoSeconds detik.',
+                              style: const TextStyle(
+                                color: StitchColors.error,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const Gap(8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceContainer,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: StitchColors.outlineVariant
+                            .withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      activeThumbColor: StitchColors.secondaryContainer,
+                      title: const Text(
+                        'Izinkan dibagikan ulang oleh orang yang disebut',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: StitchColors.onSurface,
+                        ),
+                      ),
+                      value: _allowReshare,
+                      onChanged: isUploading
+                          ? null
+                          : (val) => setState(() => _allowReshare = val),
+                    ),
+                  ),
                   const Gap(14),
                   AppButton(
                     text: 'Bagikan ke Story',
                     icon: Icons.auto_awesome,
                     isLoading: isUploading,
-                    onPressed: _shareStory,
+                    onPressed: (_isVideo && _isVideoTooLong)
+                        ? null
+                        : _shareStory,
                   ),
                 ],
               ),
@@ -373,6 +551,21 @@ class _CreateStoryViewState extends State<CreateStoryView> {
           StoryVideoPlayer(
             videoUrl: _selectedFile!.path,
             muted: true,
+            onDurationLoaded: (duration) {
+              if (!mounted) return;
+              final tooLong = duration.inMilliseconds >
+                  (_maxVideoSeconds * 1000) + 500;
+              setState(() {
+                _videoDuration = duration;
+                _isVideoTooLong = tooLong;
+              });
+              if (tooLong) {
+                _showMessage(
+                  'Durasi video (${duration.inSeconds} detik) melebihi batas maksimal $_maxVideoSeconds detik.',
+                  isError: true,
+                );
+              }
+            },
           )
         else
           Image.memory(
@@ -404,6 +597,40 @@ class _CreateStoryViewState extends State<CreateStoryView> {
                   ),
                 ],
               ),
+            ),
+          ),
+        if (_mentionStickers.isNotEmpty)
+          Positioned(
+            left: 14,
+            right: 14,
+            top: _isVideo ? 46 : 16,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
+              children: _mentionStickers.map((uname) {
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.68),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: StitchColors.secondary.withValues(alpha: 0.8),
+                    ),
+                  ),
+                  child: Text(
+                    '@$uname',
+                    style: const TextStyle(
+                      color: StitchColors.secondary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                );
+              }).toList(),
             ),
           ),
         ValueListenableBuilder<TextEditingValue>(

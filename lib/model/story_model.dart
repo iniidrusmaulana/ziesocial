@@ -11,10 +11,16 @@ class StoryModel {
   final String expiresAt;
   final int remainingSeconds;
   final int viewCount;
+  final List<StoryViewerModel> recentViewers;
   final bool isViewed;
   final bool isArchived;
   final String? archivedAt;
   final String archiveSource;
+  final bool allowReshare;
+  final bool canReshare;
+  final int? sourceStoryId;
+  final AuthorModel? sourceUser;
+  final List<AuthorModel> mentionedUsers;
   final String authorUsername;
   final String authorName;
   final String authorAvatar;
@@ -29,10 +35,16 @@ class StoryModel {
     required this.expiresAt,
     required this.remainingSeconds,
     this.viewCount = 0,
+    this.recentViewers = const [],
     this.isViewed = false,
     this.isArchived = false,
     this.archivedAt,
     this.archiveSource = 'manual',
+    this.allowReshare = true,
+    this.canReshare = false,
+    this.sourceStoryId,
+    this.sourceUser,
+    this.mentionedUsers = const [],
     this.authorUsername = '',
     this.authorName = '',
     this.authorAvatar = '',
@@ -50,6 +62,9 @@ class StoryModel {
       }
     }
 
+    final rawRecentViewers = json['recent_viewers'] as List? ?? const [];
+    final rawMentioned = json['mentioned_users'] as List? ?? const [];
+
     return StoryModel(
       id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
       userId: int.tryParse(json['user_id']?.toString() ?? '') ?? 0,
@@ -60,11 +75,29 @@ class StoryModel {
       expiresAt: json['expires_at']?.toString() ?? '',
       remainingSeconds: remaining < 0 ? 0 : remaining,
       viewCount: int.tryParse(json['view_count']?.toString() ?? '') ?? 0,
+      recentViewers: rawRecentViewers
+          .map(
+            (v) => StoryViewerModel.fromJson(Map<String, dynamic>.from(v)),
+          )
+          .toList(),
       isViewed: json['is_viewed'] == true || json['is_viewed'] == 1,
       isArchived: json['is_archived'] == true || json['is_archived'] == 1,
       archivedAt: json['archived_at']?.toString(),
       archiveSource: json['archive_source']?.toString() ??
           (remaining <= 0 ? 'auto' : 'manual'),
+      allowReshare: json['allow_reshare'] == null
+          ? true
+          : (json['allow_reshare'] == true || json['allow_reshare'] == 1),
+      canReshare: json['can_reshare'] == true || json['can_reshare'] == 1,
+      sourceStoryId: json['source_story_id'] != null
+          ? int.tryParse(json['source_story_id'].toString())
+          : null,
+      sourceUser: json['source_user'] is Map
+          ? AuthorModel.fromJson(Map<String, dynamic>.from(json['source_user']))
+          : null,
+      mentionedUsers: rawMentioned
+          .map((m) => AuthorModel.fromJson(Map<String, dynamic>.from(m)))
+          .toList(),
       authorUsername: json['author_username']?.toString() ?? '',
       authorName: json['author_name']?.toString() ?? '',
       authorAvatar: json['author_avatar']?.toString() ?? '',
@@ -100,10 +133,16 @@ class StoryModel {
     String? expiresAt,
     int? remainingSeconds,
     int? viewCount,
+    List<StoryViewerModel>? recentViewers,
     bool? isViewed,
     bool? isArchived,
     String? archivedAt,
     String? archiveSource,
+    bool? allowReshare,
+    bool? canReshare,
+    int? sourceStoryId,
+    AuthorModel? sourceUser,
+    List<AuthorModel>? mentionedUsers,
     String? authorUsername,
     String? authorName,
     String? authorAvatar,
@@ -118,10 +157,16 @@ class StoryModel {
       expiresAt: expiresAt ?? this.expiresAt,
       remainingSeconds: remainingSeconds ?? this.remainingSeconds,
       viewCount: viewCount ?? this.viewCount,
+      recentViewers: recentViewers ?? this.recentViewers,
       isViewed: isViewed ?? this.isViewed,
       isArchived: isArchived ?? this.isArchived,
       archivedAt: archivedAt ?? this.archivedAt,
       archiveSource: archiveSource ?? this.archiveSource,
+      allowReshare: allowReshare ?? this.allowReshare,
+      canReshare: canReshare ?? this.canReshare,
+      sourceStoryId: sourceStoryId ?? this.sourceStoryId,
+      sourceUser: sourceUser ?? this.sourceUser,
+      mentionedUsers: mentionedUsers ?? this.mentionedUsers,
       authorUsername: authorUsername ?? this.authorUsername,
       authorName: authorName ?? this.authorName,
       authorAvatar: authorAvatar ?? this.authorAvatar,
@@ -146,7 +191,10 @@ class StoryViewerModel {
 
   factory StoryViewerModel.fromJson(Map<String, dynamic> json) {
     return StoryViewerModel(
-      viewerId: int.tryParse(json['viewer_id']?.toString() ?? '') ?? 0,
+      viewerId: int.tryParse(
+            (json['viewer_id'] ?? json['id'])?.toString() ?? '',
+          ) ??
+          0,
       username: json['username']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       avatar: json['avatar']?.toString() ?? '',

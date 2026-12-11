@@ -44,6 +44,33 @@ class AuthorModel {
   }
 }
 
+class PostMediaModel {
+  final int id;
+  final String mediaUrl;
+  final String mediaType;
+  final int position;
+
+  PostMediaModel({
+    required this.id,
+    required this.mediaUrl,
+    this.mediaType = 'image',
+    this.position = 0,
+  });
+
+  factory PostMediaModel.fromJson(Map<String, dynamic> json) {
+    return PostMediaModel(
+      id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
+      mediaUrl: json['media_url']?.toString() ?? '',
+      mediaType: json['media_type']?.toString() ?? 'image',
+      position: int.tryParse(json['position']?.toString() ?? '') ?? 0,
+    );
+  }
+
+  bool get isVideo => mediaType.toLowerCase() == 'video';
+  String get fullUrl =>
+      ApiConstants.getMediaUrl(mediaUrl, mediaType: mediaType);
+}
+
 class PostModel {
   final int id;
   final String caption;
@@ -54,6 +81,7 @@ class PostModel {
   final bool isArchived;
   final String? archivedAt;
   final int slideCount;
+  final List<PostMediaModel> media;
   final AuthorModel? author;
   final int likeCount;
   final int commentCount;
@@ -71,6 +99,7 @@ class PostModel {
     this.isArchived = false,
     this.archivedAt,
     this.slideCount = 1,
+    this.media = const [],
     this.author,
     required this.likeCount,
     required this.commentCount,
@@ -81,18 +110,38 @@ class PostModel {
 
   factory PostModel.fromJson(Map<String, dynamic> json) {
     final imageStr = json['image']?.toString() ?? '';
+    final typeStr = json['media_type']?.toString() ?? 'image';
+    final rawMedia = json['media'] as List? ?? const [];
+    final parsedMedia = rawMedia
+        .map(
+          (item) => PostMediaModel.fromJson(Map<String, dynamic>.from(item)),
+        )
+        .where((m) => m.mediaUrl.isNotEmpty)
+        .toList();
+    if (parsedMedia.isEmpty && imageStr.isNotEmpty) {
+      parsedMedia.add(
+        PostMediaModel(
+          id: 0,
+          mediaUrl: imageStr,
+          mediaType: typeStr,
+          position: 0,
+        ),
+      );
+    }
+
     final parsedSlideCount =
         int.tryParse(json['slide_count']?.toString() ?? '');
     return PostModel(
       id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
       caption: json['caption'] ?? '',
       image: imageStr,
-      mediaType: json['media_type']?.toString() ?? 'image',
+      mediaType: typeStr,
       createDate: json['create_date'] ?? '',
       updatedDate: json['updated_date'] ?? '',
       isArchived: json['is_archived'] == true || json['is_archived'] == 1,
       archivedAt: json['archived_at']?.toString(),
-      slideCount: parsedSlideCount ?? (imageStr.isNotEmpty ? 1 : 0),
+      slideCount: parsedSlideCount ?? parsedMedia.length,
+      media: parsedMedia,
       author: json['author'] != null
           ? AuthorModel.fromJson(Map<String, dynamic>.from(json['author']))
           : null,
@@ -104,7 +153,11 @@ class PostModel {
     );
   }
 
-  String get fullImageUrl => ApiConstants.getImageUrl(image);
+  String get fullImageUrl =>
+      ApiConstants.getMediaUrl(image, mediaType: mediaType);
+  int get effectiveSlideCount => media.isNotEmpty ? media.length : slideCount;
+  bool get isVideoPost =>
+      media.isNotEmpty ? media.first.isVideo : mediaType.toLowerCase() == 'video';
 
   PostModel copyWith({
     int? id,
@@ -116,6 +169,7 @@ class PostModel {
     bool? isArchived,
     String? archivedAt,
     int? slideCount,
+    List<PostMediaModel>? media,
     AuthorModel? author,
     int? likeCount,
     int? commentCount,
@@ -133,6 +187,7 @@ class PostModel {
       isArchived: isArchived ?? this.isArchived,
       archivedAt: archivedAt ?? this.archivedAt,
       slideCount: slideCount ?? this.slideCount,
+      media: media ?? this.media,
       author: author ?? this.author,
       likeCount: likeCount ?? this.likeCount,
       commentCount: commentCount ?? this.commentCount,

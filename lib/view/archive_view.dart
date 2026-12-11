@@ -10,6 +10,7 @@ import 'package:ziesocial/viewmodel/login_viewmodel.dart';
 import 'package:ziesocial/viewmodel/memory_viewmodel.dart';
 import 'package:ziesocial/viewmodel/post_viewmodel.dart';
 import 'package:ziesocial/viewmodel/story_viewmodel.dart';
+import 'package:ziesocial/widget/feed_video_player.dart';
 import 'package:ziesocial/widget/memory_card.dart';
 
 class ArchiveView extends StatefulWidget {
@@ -337,7 +338,21 @@ class _ArchiveViewState extends State<ArchiveView>
                       ),
                     ),
                   ),
-                  if (post.fullImageUrl.isNotEmpty)
+                  if (post.isVideoPost && post.fullImageUrl.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: FeedVideoPlayer(
+                          playerId: 'archive_post_${post.id}',
+                          videoUrl: post.media.isNotEmpty
+                              ? post.media.first.fullUrl
+                              : post.fullImageUrl,
+                          isActiveSlide: true,
+                        ),
+                      ),
+                    )
+                  else if (post.fullImageUrl.isNotEmpty)
                     ClipRRect(
                       borderRadius: BorderRadius.circular(18),
                       child: ConstrainedBox(
@@ -780,6 +795,32 @@ class _ArchiveViewState extends State<ArchiveView>
                                           ),
                                         ),
                                       ),
+                                    )
+                                  else
+                                    Positioned(
+                                      bottom: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.72),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: const Text(
+                                          'Lewat 24 jam',
+                                          style: TextStyle(
+                                            color: StitchColors
+                                                .onSurfaceVariant,
+                                            fontSize: 8.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                 ],
                               ),
@@ -897,7 +938,17 @@ class _ArchiveViewState extends State<ArchiveView>
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  if (post.fullImageUrl.isNotEmpty)
+                                  if (isVideo)
+                                    Container(
+                                      color: StitchColors.surfaceContainer,
+                                      alignment: Alignment.center,
+                                      child: const Icon(
+                                        Icons.play_circle_fill_rounded,
+                                        size: 34,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  else if (post.fullImageUrl.isNotEmpty)
                                     Image.network(
                                       post.fullImageUrl,
                                       fit: BoxFit.cover,
